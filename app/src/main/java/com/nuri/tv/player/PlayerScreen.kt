@@ -2,8 +2,6 @@ package com.nuri.tv.player
 
 import android.view.KeyEvent
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
