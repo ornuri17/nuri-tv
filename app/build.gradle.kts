@@ -17,6 +17,19 @@ android {
         versionName = "1.0.0"
     }
 
+    // CI signs every build with one permanent key so updates install over each other.
+    // Without these variables, local builds use the machine's own debug key.
+    val signingKeystore = System.getenv("SIGNING_KEYSTORE_FILE")
+    if (!signingKeystore.isNullOrEmpty()) {
+        signingConfigs.getByName("debug") {
+            storeFile = file(signingKeystore)
+            storeType = "pkcs12"
+            storePassword = System.getenv("SIGNING_PASSWORD")
+            keyAlias = "nuritv"
+            keyPassword = System.getenv("SIGNING_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
