@@ -35,6 +35,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val syncing = MutableStateFlow(false)
     val syncError = MutableStateFlow<String?>(null)
     val syncMessage = MutableStateFlow<String?>(null)
+    val syncSummary = MutableStateFlow("")
+    val updates = UpdateManager(app)
 
     val categories: StateFlow<List<Category>> = dao.categories()
         .map { list -> list.map { it.toModel() } }
@@ -74,6 +76,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 repo.syncAll()
+                syncSummary.value = repo.lastSyncSummary
                 syncMessage.value = "ok"
                 onDone?.invoke(true)
             } catch (e: Exception) {
@@ -118,6 +121,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setBuffer(seconds: Int) {
         settings.bufferSeconds = seconds
         bufferSeconds.value = seconds
+    }
+
+    fun checkForUpdates() {
+        viewModelScope.launch { updates.check() }
+    }
+
+    fun downloadUpdate() {
+        val info = when (val st = updates.state.value) {
+            is UpdateState.Available -> st.info
+            is UpdateState.NeedsInstallPermission -> st.info
+            else -> return
+        }
+        viewModelScope.launch { updates.downloadAndInstall(info) }
     }
 
     fun toggleShowAll() {
@@ -175,13 +191,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun guideFor(channel: Channel): List<EpgProgram> {
         val cached = dao.epgForChannel(channel.epgId, System.currentTimeMillis() - 3600_000L)
             .map { it.toModel() }
-        if (cached.isNotEmpty()) return cached
+        val now = System.currentTimeMillis()
+        // Cached guide without a currently-airing programme is stale or
+        // mismatched; try the provider's short EPG before giving up.
+        if (cached.any { it.startMs <= now && it.endMs > now }) return cached
         val api = repo.xtream() ?: return emptyList()
         val fetched = runCatching { api.shortEpg(channel.id, channel.epgId) }
             .getOrDefault(emptyList())
         if (fetched.isNotEmpty()) {
             dao.upsertEpg(fetched.map { com.nuri.tv.data.EpgEntity.of(it) })
+            return fetched
         }
-        return fetched
+        return cached
     }
 }

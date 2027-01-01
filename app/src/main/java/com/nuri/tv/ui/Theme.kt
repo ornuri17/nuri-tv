@@ -110,13 +110,15 @@ object NuriColors {
 }
 
 object NuriDimens {
-    val ScreenPadding = 28.dp
-    val CardRadius = 18.dp
-    val ButtonRadius = 14.dp
+    // Delicate 10-foot scale: a 1080p TV is only ~540dp tall, so every
+    // size here is tuned to stay elegant while focus stays unmistakable.
+    val ScreenPadding = 22.dp
+    val CardRadius = 14.dp
+    val ButtonRadius = 12.dp
     val PillRadius = 999.dp
-    val FocusBorder = 3.dp
-    val CardSpacing = 16.dp
-    val SectionSpacing = 26.dp
+    val FocusBorder = 2.dp
+    val CardSpacing = 12.dp
+    val SectionSpacing = 18.dp
 }
 
 object NuriMotion {
@@ -140,7 +142,7 @@ fun TvCard(
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.045f else 1f,
+        targetValue = if (focused) 1.02f else 1f,
         animationSpec = NuriMotion.FocusSpring,
         label = "cardScale"
     )
@@ -159,7 +161,7 @@ fun TvCard(
         modifier = modifier
             .scale(scale)
             .shadow(
-                elevation = if (focused) 14.dp else 2.dp,
+                elevation = if (focused) 10.dp else 1.dp,
                 shape = shape,
                 ambientColor = Color(0x66FFD400),
                 spotColor = Color(0x66FFD400)
@@ -178,7 +180,7 @@ fun TvCard(
             )
             .onFocusChanged { focused = it.isFocused }
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(16.dp)
+            .padding(horizontal = 14.dp, vertical = 11.dp)
     ) {
         content()
     }
@@ -199,7 +201,7 @@ fun TvButton(
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.03f else 1f,
+        targetValue = if (focused) 1.02f else 1f,
         animationSpec = NuriMotion.FocusSpring,
         label = "buttonScale"
     )
@@ -255,7 +257,7 @@ fun TvButton(
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable { onClick() }
-            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .padding(horizontal = 15.dp, vertical = 8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             // Selected indicator: slim gold bar that fades/slides in.
@@ -263,17 +265,19 @@ fun TvButton(
                 modifier = Modifier
                     .alpha(indicatorAlpha)
                     .offset(x = if (indicatorAlpha > 0.5f) 0.dp else (-4).dp)
-                    .size(width = 4.dp, height = 20.dp)
+                    .size(width = 3.dp, height = 15.dp)
                     .clip(RoundedCornerShape(2.dp))
                     .background(NuriColors.GoldGradient)
             )
-            if (selected) Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = text,
                 color = textColor,
-                fontSize = 17.sp,
+                fontSize = 15.sp,
                 fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
-                letterSpacing = 0.2.sp
+                letterSpacing = 0.1.sp,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
         }
     }
@@ -286,14 +290,14 @@ fun ScreenTitle(text: String, modifier: Modifier = Modifier) {
         Text(
             text,
             color = NuriColors.TextPrimary,
-            fontSize = 38.sp,
+            fontSize = 27.sp,
             fontWeight = FontWeight.Black,
             letterSpacing = (-0.5).sp
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         Box(
             modifier = Modifier
-                .size(width = 56.dp, height = 4.dp)
+                .size(width = 42.dp, height = 3.dp)
                 .clip(RoundedCornerShape(2.dp))
                 .background(NuriColors.GoldGradient)
         )
@@ -305,19 +309,19 @@ fun ScreenTitle(text: String, modifier: Modifier = Modifier) {
 fun SectionTitle(text: String) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(top = NuriDimens.SectionSpacing, bottom = 12.dp)
+        modifier = Modifier.padding(top = NuriDimens.SectionSpacing, bottom = 9.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(width = 5.dp, height = 26.dp)
+                .size(width = 4.dp, height = 19.dp)
                 .clip(RoundedCornerShape(3.dp))
                 .background(NuriColors.GoldGradient)
         )
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(9.dp))
         Text(
             text,
             color = NuriColors.TextPrimary,
-            fontSize = 24.sp,
+            fontSize = 19.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.2.sp
         )
@@ -342,11 +346,11 @@ fun LiveBadge(text: String = "LIVE") {
         modifier = Modifier
             .clip(RoundedCornerShape(NuriDimens.PillRadius))
             .background(NuriColors.GoldGradient)
-            .padding(horizontal = 12.dp, vertical = 5.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(9.dp)
+                .size(7.dp)
                 .alpha(dotAlpha)
                 .scale(0.75f + dotAlpha * 0.35f)
                 .clip(CircleShape)
@@ -356,9 +360,9 @@ fun LiveBadge(text: String = "LIVE") {
         Text(
             text,
             color = Color(0xFF141200),
-            fontSize = 13.sp,
+            fontSize = 11.sp,
             fontWeight = FontWeight.Black,
-            letterSpacing = 1.5.sp
+            letterSpacing = 1.2.sp
         )
     }
 }
@@ -423,7 +427,7 @@ fun ShimmerBox(modifier: Modifier = Modifier, radius: Dp = NuriDimens.CardRadius
 
 /** Row of skeleton cards shown while content loads. */
 @Composable
-fun SkeletonRow(cards: Int = 3, cardHeight: Dp = 104.dp) {
+fun SkeletonRow(cards: Int = 3, cardHeight: Dp = 78.dp) {
     Row(modifier = Modifier.fillMaxWidth()) {
         repeat(cards) { index ->
             ShimmerBox(
@@ -439,3 +443,28 @@ fun SkeletonRow(cards: Int = 3, cardHeight: Dp = 104.dp) {
 /** Gold gradient text style for the wordmark. */
 val GoldTextStyle: TextStyle
     get() = TextStyle(brush = NuriColors.GoldGradient, fontWeight = FontWeight.Black)
+
+/** Premium wordmark: "Nuri" in gold, "TV" in warm white, thin gold rule. No emoji. */
+@Composable
+fun NuriWordmark(fontSize: androidx.compose.ui.unit.TextUnit = 24.sp) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Nuri", style = GoldTextStyle, fontSize = fontSize)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "TV",
+                color = NuriColors.TextPrimary,
+                fontSize = fontSize,
+                fontWeight = FontWeight.Light,
+                letterSpacing = 2.sp
+            )
+        }
+        Spacer(Modifier.height(5.dp))
+        Box(
+            modifier = Modifier
+                .size(width = 34.dp, height = 2.dp)
+                .clip(RoundedCornerShape(1.dp))
+                .background(NuriColors.GoldGradient)
+        )
+    }
+}

@@ -66,8 +66,28 @@ class XtreamApi(
         return userInfo.optInt("auth", 0) == 1
     }
 
+    /**
+     * Some Xtream panels return a JSON object keyed by index instead of an
+     * array, especially for huge VOD lists. Accept both shapes.
+     */
+    private fun toJsonArray(text: String): JSONArray {
+        val trimmed = text.trim()
+        if (trimmed.startsWith("[")) return JSONArray(trimmed)
+        if (trimmed.startsWith("{")) {
+            val obj = JSONObject(trimmed)
+            val arr = JSONArray()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val v = obj.opt(keys.next())
+                if (v is JSONObject) arr.put(v)
+            }
+            return arr
+        }
+        return JSONArray()
+    }
+
     private suspend fun categories(action: String, kind: String): List<Category> {
-        val arr = JSONArray(getText(apiUrl(action)))
+        val arr = toJsonArray(getText(apiUrl(action)))
         return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
             Category(
@@ -83,7 +103,7 @@ class XtreamApi(
     suspend fun seriesCategories() = categories("get_series_categories", "series")
 
     suspend fun liveStreams(categoryNames: Map<String, String>): List<Channel> {
-        val arr = JSONArray(getText(apiUrl("get_live_streams")))
+        val arr = toJsonArray(getText(apiUrl("get_live_streams")))
         return (0 until arr.length()).mapNotNull { i ->
             val o = arr.getJSONObject(i)
             val streamId = o.optString("stream_id")
@@ -103,7 +123,7 @@ class XtreamApi(
     }
 
     suspend fun vodStreams(categoryNames: Map<String, String>): List<VodItem> {
-        val arr = JSONArray(getText(apiUrl("get_vod_streams")))
+        val arr = toJsonArray(getText(apiUrl("get_vod_streams")))
         return (0 until arr.length()).mapNotNull { i ->
             val o = arr.getJSONObject(i)
             val streamId = o.optString("stream_id")
@@ -115,7 +135,7 @@ class XtreamApi(
                 name = o.optString("name"),
                 categoryId = catId,
                 categoryName = categoryNames[catId] ?: "",
-                poster = o.optString("stream_icon"),
+                poster = o.optString("stream_icon").ifBlank { o.optString("cover") },
                 streamUrl = movieUrl(streamId, ext),
                 extension = ext,
                 rating = o.optString("rating"),
@@ -125,7 +145,7 @@ class XtreamApi(
     }
 
     suspend fun seriesList(categoryNames: Map<String, String>): List<VodItem> {
-        val arr = JSONArray(getText(apiUrl("get_series")))
+        val arr = toJsonArray(getText(apiUrl("get_series")))
         return (0 until arr.length()).mapNotNull { i ->
             val o = arr.getJSONObject(i)
             val seriesId = o.optString("series_id")
@@ -202,14 +222,26 @@ class XtreamApi(
      * Full XMLTV guide, filtered to channels we actually have and to a
      * 48-hour window, so a huge provider guide cannot blow up storage.
      */
-    suspend fun xmltvEpg(wantedEpgIds: Set<String>): List<EpgProgram> {
+    suspend fun xmltvEpg(
+        wantedEpgIds: Set<String>,
+        wantedNames: Map<String, String> = emptyMap()
+    ): List<EpgProgram> {
         val text = getText(xmltvUrl())
-        return withContext(Dispatchers.Default) { XmltvParser.parse(text, wantedEpgIds) }
+        return withContext(Dispatchers.Default) {
+            XmltvParser.parse(text, wantedEpgIds, wantedNames = wantedNames)
+        }
     }
 }
 
 object XmltvParser {
-    fun parse(text: String, wantedEpgIds: Set<String>, now: Long = System.currentTimeMillis()): List<EpgProgram> {
+    fun parse(
+        text: String,
+        wantedEpgIds: Set<String>,
+        now: Long = System.currentTimeMillis(),
+        wantedNames: Map<String, String> = emptyMap()
+    ): List<EpgProgram> {
+        // normalized epg id -> original epg id, for tolerant matching
+        val byNormalizedId = wantedEpgIds.associateBy { EpgMatch.normalizeId(it) }
         val result = mutableListOf<EpgProgram>()
         val windowStart = now - 6 * 3600_000L
         val windowEnd = now + 48 * 3600_000L
@@ -223,10 +255,15 @@ object XmltvParser {
             var title = ""
             var desc = ""
             var currentTag = ""
+            var channelDefId = ""
+            val displayNamesByChannelId = mutableMapOf<String, MutableList<String>>()
             while (event != XmlPullParser.END_DOCUMENT) {
                 when (event) {
                     XmlPullParser.START_TAG -> {
                         currentTag = parser.name ?: ""
+                        if (currentTag == "channel") {
+                            channelDefId = parser.getAttributeValue(null, "id") ?: ""
+                        }
                         if (currentTag == "programme") {
                             channel = parser.getAttributeValue(null, "channel") ?: ""
                             start = parseXmltvTime(parser.getAttributeValue(null, "start") ?: "")
@@ -241,16 +278,34 @@ object XmltvParser {
                             when (currentTag) {
                                 "title" -> title = t
                                 "desc" -> desc = t
+                                "display-name" -> {
+                                    if (channelDefId.isNotEmpty()) {
+                                        displayNamesByChannelId
+                                            .getOrPut(channelDefId) { mutableListOf() }
+                                            .add(EpgMatch.normalizeName(t))
+                                    }
+                                }
                             }
                         }
                     }
                     XmlPullParser.END_TAG -> {
                         if (parser.name == "programme") {
-                            if (channel.isNotEmpty() &&
-                                (wantedEpgIds.isEmpty() || channel in wantedEpgIds) &&
+                            // Resolve to one of our channels' epg ids: exact,
+                            // normalized, or via the XMLTV display-name.
+                            val resolved = when {
+                                wantedEpgIds.isEmpty() -> channel
+                                channel in wantedEpgIds -> channel
+                                byNormalizedId.containsKey(EpgMatch.normalizeId(channel)) ->
+                                    byNormalizedId.getValue(EpgMatch.normalizeId(channel))
+                                else -> {
+                                    displayNamesByChannelId[channel]
+                                        ?.firstNotNullOfOrNull { wantedNames[it] }
+                                }
+                            }
+                            if (!resolved.isNullOrEmpty() &&
                                 end > windowStart && start < windowEnd && end > start
                             ) {
-                                result += EpgProgram(channel, title, desc, start, end)
+                                result += EpgProgram(resolved, title, desc, start, end)
                             }
                         }
                         currentTag = ""

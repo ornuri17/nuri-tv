@@ -39,6 +39,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -49,6 +50,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -62,11 +71,14 @@ import com.nuri.tv.data.Category
 import com.nuri.tv.data.CategoryFilter
 import com.nuri.tv.data.Channel
 import com.nuri.tv.data.EpgLogic
+import com.nuri.tv.data.EpgMatch
 import com.nuri.tv.data.EpgProgram
 import com.nuri.tv.data.Episode
 import com.nuri.tv.data.VodItem
+import com.nuri.tv.player.MiniPlayer
 import com.nuri.tv.player.MultiViewScreen
 import com.nuri.tv.player.PlayRequest
+import com.nuri.tv.player.PlaybackController
 import com.nuri.tv.player.PlayerScreen
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -84,7 +96,6 @@ private sealed interface Screen {
     data object Settings : Screen
     data class Guide(val channel: Channel) : Screen
     data class SeriesDetail(val item: VodItem) : Screen
-    data class Playing(val request: PlayRequest) : Screen
     data class Multi(val channels: List<Channel>) : Screen
 }
 
@@ -93,129 +104,199 @@ fun NuriTvApp(vm: AppViewModel = viewModel()) {
     val language by vm.language.collectAsState()
     val strings = stringsFor(language)
     val direction = if (language == "he") LayoutDirection.Rtl else LayoutDirection.Ltr
+    val context = LocalContext.current
+    val bufferSeconds by vm.bufferSeconds.collectAsState()
+    val channels by vm.channels.collectAsState()
+    val favorites by vm.favorites.collectAsState()
+    val epg by vm.epg.collectAsState()
+    val showAll by vm.showAllCategories.collectAsState()
+    val updateState by vm.updates.state.collectAsState()
 
     var screen by remember {
         mutableStateOf<Screen>(if (vm.settings.isConfigured) Screen.Home else Screen.Setup)
     }
+    var fullscreen by remember { mutableStateOf(false) }
+
+    // One playback engine for fullscreen + mini browse window: one stream.
+    val controller = remember { PlaybackController(context, vm.settings.bufferSeconds) }
+    DisposableEffect(controller) {
+        controller.onChannelChanged = { vm.markRecent(it) }
+        onDispose { controller.release() }
+    }
+    LaunchedEffect(Unit) {
+        if (vm.settings.isConfigured) vm.checkForUpdates()
+    }
+    // Save VOD progress periodically, whichever window is showing.
+    LaunchedEffect(controller.current?.streamUrl) {
+        while (true) {
+            kotlinx.coroutines.delay(10_000)
+            val cur = controller.current
+            if (cur != null && !cur.isLive && cur.continueKey != null) {
+                vm.saveProgress(
+                    cur.continueKey, cur.title, cur.poster, cur.streamUrl,
+                    controller.player.currentPosition,
+                    controller.player.duration.coerceAtLeast(0)
+                )
+            }
+        }
+    }
+
+    fun playRequest(req: PlayRequest) {
+        controller.play(req)
+        fullscreen = true
+    }
+    fun stopPlayback() {
+        val cur = controller.current
+        if (cur != null && !cur.isLive && cur.continueKey != null) {
+            vm.saveProgress(
+                cur.continueKey, cur.title, cur.poster, cur.streamUrl,
+                controller.player.currentPosition,
+                controller.player.duration.coerceAtLeast(0)
+            )
+        }
+        controller.stop()
+        fullscreen = false
+    }
+
+    val visibleChannels = remember(channels, showAll) {
+        CategoryFilter.filterByCategoryName(channels, showAll) { it.categoryName }
+    }
+    val epgGrouped = remember(epg) { EpgMatch.groupByChannel(epg) }
+    val updateAvailable = updateState is UpdateState.Available ||
+        updateState is UpdateState.NeedsInstallPermission
 
     CompositionLocalProvider(LocalLayoutDirection provides direction) {
         Box(modifier = Modifier.fillMaxSize().background(NuriColors.ScreenGradient)) {
             Box(modifier = Modifier.fillMaxSize().background(NuriColors.GoldGlow))
-            when (val s = screen) {
-                is Screen.Playing -> {
-                    val channels by vm.channels.collectAsState()
-                    val showAll by vm.showAllCategories.collectAsState()
-                    val visible = remember(channels, showAll) {
-                        CategoryFilter.filterByCategoryName(channels, showAll) { it.categoryName }
-                    }
-                    val epg by vm.epg.collectAsState()
-                    val nowProgram = remember(epg, s.request.channel?.epgId) {
-                        val ch = s.request.channel ?: return@remember null
-                        EpgLogic.nowAndNext(epg.filter { it.channelEpgId == ch.epgId }).first
-                    }
-                    val nowTitle = remember(epg, s.request.channel?.epgId) {
-                        val ch = s.request.channel ?: return@remember ""
-                        val programs = epg.filter { it.channelEpgId == ch.epgId }
-                        val (now, next) = EpgLogic.nowAndNext(programs)
-                        listOfNotNull(
-                            now?.let { "${strings.now}: ${it.title}" },
-                            next?.let { "${strings.next}: ${it.title}" }
-                        ).joinToString("   •   ")
-                    }
-                    BackHandler { screen = Screen.Home }
+            when {
+                fullscreen && controller.current != null -> {
                     PlayerScreen(
-                        request = s.request,
-                        channelList = visible,
-                        bufferSeconds = vm.bufferSeconds.collectAsState().value,
+                        controller = controller,
+                        channelList = visibleChannels,
                         strings = strings,
-                        nowPlaying = nowTitle,
-                        epgProgress = nowProgram.progress(),
-                        onChannelChanged = { vm.markRecent(it) },
-                        onProgress = { pos, dur ->
-                            val key = s.request.continueKey
-                            if (key != null) {
-                                vm.saveProgress(key, s.request.title, s.request.poster, s.request.streamUrl, pos, dur)
-                            }
-                        },
-                        onBack = { screen = Screen.Home }
+                        epgGrouped = epgGrouped,
+                        isFavorite = { ch -> favorites.any { it.channelId == ch.id } },
+                        onToggleFavorite = { vm.toggleFavorite(it) },
+                        guideLoader = { vm.guideFor(it) },
+                        onBrowse = { fullscreen = false },
+                        onStop = { stopPlayback() }
                     )
                 }
-                is Screen.Multi -> {
+                screen is Screen.Multi -> {
+                    val multi = screen as Screen.Multi
                     BackHandler { screen = Screen.MultiPick }
                     MultiViewScreen(
-                        channels = s.channels,
-                        bufferSeconds = vm.bufferSeconds.collectAsState().value,
+                        channels = multi.channels,
+                        bufferSeconds = bufferSeconds,
                         strings = strings
                     )
                 }
-                is Screen.Setup -> SetupScreen(vm, strings) { screen = Screen.Home }
+                screen is Screen.Setup -> SetupScreen(vm, strings) { screen = Screen.Home }
                 else -> {
                     Row(modifier = Modifier.fillMaxSize()) {
-                        SideNav(strings, screen) { screen = it }
+                        SideNav(
+                            strings = strings,
+                            current = screen,
+                            updateAvailable = updateAvailable,
+                            nowPlayingTitle = controller.current?.title,
+                            onNowPlaying = { fullscreen = true }
+                        ) { screen = it }
                         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                          key(s) {
-                            ScreenTransition {
-                            when (s) {
-                                Screen.Home -> HomeScreen(vm, strings,
-                                    playChannel = { screen = Screen.Playing(it.toPlayRequest()) },
-                                    playContinue = { key, title, poster, url, pos ->
-                                        screen = Screen.Playing(
-                                            PlayRequest(title, url, isLive = false, resumePositionMs = pos, continueKey = key, poster = poster)
-                                        )
-                                    })
-                                Screen.Live -> LiveScreen(vm, strings,
-                                    play = { screen = Screen.Playing(it.toPlayRequest()) },
-                                    guide = { screen = Screen.Guide(it) })
-                                Screen.Movies -> VodScreen(vm, strings, isSeries = false,
-                                    playMovie = { item ->
-                                        screen = Screen.Playing(
-                                            PlayRequest(item.name, item.streamUrl, isLive = false,
-                                                continueKey = item.id, poster = item.poster)
-                                        )
-                                    },
-                                    openSeries = { screen = Screen.SeriesDetail(it) })
-                                Screen.Series -> VodScreen(vm, strings, isSeries = true,
-                                    playMovie = {},
-                                    openSeries = { screen = Screen.SeriesDetail(it) })
-                                Screen.Favorites -> FavoritesScreen(vm, strings) {
-                                    screen = Screen.Playing(it.toPlayRequest())
-                                }
-                                Screen.Search -> SearchScreen(vm, strings,
-                                    playChannel = { screen = Screen.Playing(it.toPlayRequest()) },
-                                    playMovie = { item ->
-                                        screen = Screen.Playing(
-                                            PlayRequest(item.name, item.streamUrl, isLive = false,
-                                                continueKey = item.id, poster = item.poster)
-                                        )
-                                    },
-                                    openSeries = { screen = Screen.SeriesDetail(it) })
-                                Screen.MultiPick -> MultiPickScreen(vm, strings) {
-                                    screen = Screen.Multi(it)
-                                }
-                                Screen.Settings -> SettingsScreen(vm, strings,
-                                    onDisconnected = { screen = Screen.Setup })
-                                is Screen.Guide -> {
-                                    BackHandler { screen = Screen.Live }
-                                    GuideScreen(vm, strings, s.channel) {
-                                        screen = Screen.Playing(s.channel.toPlayRequest())
+                            key(screen) {
+                                ScreenTransition {
+                                    when (val s = screen) {
+                                        Screen.Home -> HomeScreen(vm, strings,
+                                            updateAvailable = updateAvailable,
+                                            goSettings = { screen = Screen.Settings },
+                                            playChannel = { playRequest(it.toPlayRequest()) },
+                                            playContinue = { key, title, poster, url, pos ->
+                                                playRequest(
+                                                    PlayRequest(
+                                                        title, url, isLive = false,
+                                                        resumePositionMs = pos,
+                                                        continueKey = key, poster = poster
+                                                    )
+                                                )
+                                            })
+                                        Screen.Live -> LiveScreen(vm, strings,
+                                            play = { playRequest(it.toPlayRequest()) },
+                                            guide = { screen = Screen.Guide(it) })
+                                        Screen.Movies -> VodScreen(vm, strings, isSeries = false,
+                                            playMovie = { item ->
+                                                playRequest(
+                                                    PlayRequest(
+                                                        item.name, item.streamUrl, isLive = false,
+                                                        continueKey = item.id, poster = item.poster
+                                                    )
+                                                )
+                                            },
+                                            openSeries = { screen = Screen.SeriesDetail(it) })
+                                        Screen.Series -> VodScreen(vm, strings, isSeries = true,
+                                            playMovie = {},
+                                            openSeries = { screen = Screen.SeriesDetail(it) })
+                                        Screen.Favorites -> FavoritesScreen(vm, strings) {
+                                            playRequest(it.toPlayRequest())
+                                        }
+                                        Screen.Search -> SearchScreen(vm, strings,
+                                            playChannel = { playRequest(it.toPlayRequest()) },
+                                            playMovie = { item ->
+                                                playRequest(
+                                                    PlayRequest(
+                                                        item.name, item.streamUrl, isLive = false,
+                                                        continueKey = item.id, poster = item.poster
+                                                    )
+                                                )
+                                            },
+                                            openSeries = { screen = Screen.SeriesDetail(it) })
+                                        Screen.MultiPick -> MultiPickScreen(vm, strings) {
+                                            // Multi-view owns its streams; stop the
+                                            // single player so streams do not pile up.
+                                            stopPlayback()
+                                            screen = Screen.Multi(it)
+                                        }
+                                        Screen.Settings -> SettingsScreen(vm, strings,
+                                            onDisconnected = {
+                                                stopPlayback()
+                                                screen = Screen.Setup
+                                            })
+                                        is Screen.Guide -> {
+                                            BackHandler { screen = Screen.Live }
+                                            GuideScreen(vm, strings, s.channel) {
+                                                playRequest(s.channel.toPlayRequest())
+                                            }
+                                        }
+                                        is Screen.SeriesDetail -> {
+                                            BackHandler { screen = Screen.Series }
+                                            SeriesDetailScreen(vm, strings, s.item) { ep ->
+                                                playRequest(
+                                                    PlayRequest(
+                                                        "${s.item.name} S${ep.season}E${ep.episode}",
+                                                        ep.streamUrl, isLive = false,
+                                                        continueKey = "ep-${ep.id}",
+                                                        poster = s.item.poster
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        else -> {}
                                     }
                                 }
-                                is Screen.SeriesDetail -> {
-                                    BackHandler { screen = Screen.Series }
-                                    SeriesDetailScreen(vm, strings, s.item) { ep ->
-                                        screen = Screen.Playing(
-                                            PlayRequest(
-                                                "${s.item.name} S${ep.season}E${ep.episode}",
-                                                ep.streamUrl, isLive = false,
-                                                continueKey = "ep-${ep.id}", poster = s.item.poster
-                                            )
-                                        )
-                                    }
-                                }
-                                else -> {}
                             }
-                            }
-                          }
+                        }
+                    }
+                    // Browse while watching: stream keeps playing in the corner.
+                    if (controller.current != null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(18.dp)
+                        ) {
+                            MiniPlayer(
+                                controller = controller,
+                                strings = strings,
+                                onExpand = { fullscreen = true },
+                                onStop = { stopPlayback() }
+                            )
                         }
                     }
                 }
@@ -256,10 +337,17 @@ private fun EpgProgram?.progress(): Float? {
 }
 
 @Composable
-private fun SideNav(strings: Strings, current: Screen, onSelect: (Screen) -> Unit) {
+private fun SideNav(
+    strings: Strings,
+    current: Screen,
+    updateAvailable: Boolean,
+    nowPlayingTitle: String?,
+    onNowPlaying: () -> Unit,
+    onSelect: (Screen) -> Unit
+) {
     Column(
         modifier = Modifier
-            .width(224.dp)
+            .width(190.dp)
             .fillMaxHeight()
             .background(
                 Brush.verticalGradient(
@@ -267,32 +355,21 @@ private fun SideNav(strings: Strings, current: Screen, onSelect: (Screen) -> Uni
                 )
             )
             .border(width = 1.dp, color = NuriColors.BorderSoft)
-            .padding(horizontal = 18.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text("NURI TV", style = GoldTextStyle, fontSize = 32.sp, letterSpacing = 1.sp)
-        Text("🖤💛", fontSize = 17.sp)
-        Spacer(Modifier.height(6.dp))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(NuriColors.YellowDim, Color.Transparent)
-                    )
-                )
-        )
-        Spacer(Modifier.height(12.dp))
+        NuriWordmark(fontSize = 23.sp)
+        Spacer(Modifier.height(10.dp))
         val items = listOf(
             Screen.Home to strings.home,
             Screen.Live to strings.live,
             Screen.Movies to strings.movies,
             Screen.Series to strings.series,
             Screen.Favorites to "★ ${strings.favorites}",
-            Screen.Search to "🔍 ${strings.search}",
+            Screen.Search to strings.search,
             Screen.MultiPick to strings.multiView,
-            Screen.Settings to strings.settings
+            Screen.Settings to if (updateAvailable) "${strings.settings} ●" else strings.settings
         )
         items.forEach { (target, label) ->
             TvButton(
@@ -300,6 +377,22 @@ private fun SideNav(strings: Strings, current: Screen, onSelect: (Screen) -> Uni
                 selected = current == target,
                 modifier = Modifier.fillMaxWidth()
             ) { onSelect(target) }
+        }
+        if (nowPlayingTitle != null) {
+            Spacer(Modifier.height(8.dp))
+            TvButton(
+                text = "▶ ${strings.nowPlaying}",
+                selected = true,
+                modifier = Modifier.fillMaxWidth()
+            ) { onNowPlaying() }
+            Text(
+                nowPlayingTitle,
+                color = NuriColors.TextMuted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 6.dp)
+            )
         }
     }
 }
@@ -313,19 +406,20 @@ private fun ChannelCard(
     modifier: Modifier = Modifier,
     progress: Float? = null,
     nextTitle: String = "",
+    onToggleFavorite: (() -> Unit)? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    TvCard(modifier = modifier.width(300.dp), onClick = onClick, onLongClick = onLongClick) {
+    TvCard(modifier = modifier.width(262.dp), onClick = onClick, onLongClick = onLongClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (channel.logo.isNotBlank()) {
                 Box(
                     modifier = Modifier
-                        .size(62.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(NuriColors.SurfaceRaised)
-                        .border(1.dp, NuriColors.BorderSoft, RoundedCornerShape(14.dp))
-                        .padding(7.dp),
+                        .border(1.dp, NuriColors.BorderSoft, RoundedCornerShape(10.dp))
+                        .padding(5.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     AsyncImage(
@@ -333,35 +427,85 @@ private fun ChannelCard(
                         modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit
                     )
                 }
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(11.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    (if (isFavorite) "★ " else "") + channel.name,
-                    color = NuriColors.TextPrimary, fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    channel.name,
+                    color = NuriColors.TextPrimary, fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 if (nowTitle.isNotBlank()) {
                     Text(
                         "${strings.now}: $nowTitle", color = NuriColors.Yellow,
-                        fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
                 if (nextTitle.isNotBlank()) {
                     Text(
                         "${strings.next}: $nextTitle", color = NuriColors.TextSecondary,
-                        fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
-                Text(
-                    channel.categoryName, color = NuriColors.TextMuted,
-                    fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
+                if (channel.categoryName.isNotBlank()) {
+                    Text(
+                        channel.categoryName, color = NuriColors.TextMuted,
+                        fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
                 if (progress != null) {
-                    Spacer(Modifier.height(9.dp))
-                    NuriProgressBar(progress)
+                    Spacer(Modifier.height(7.dp))
+                    NuriProgressBar(progress, height = 4.dp)
                 }
             }
+            if (onToggleFavorite != null) {
+                Spacer(Modifier.width(8.dp))
+                TvButton(
+                    text = if (isFavorite) "★" else "☆",
+                    selected = isFavorite
+                ) { onToggleFavorite() }
+            }
+        }
+    }
+}
+
+/**
+ * Horizontal channel row whose focus always enters at the first card, so
+ * pressing Down from above lands on the first channel, not the nearest one.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun ChannelRow(
+    channels: List<Channel>,
+    vm: AppViewModel,
+    strings: Strings,
+    favorites: List<com.nuri.tv.data.FavoriteEntity>,
+    epgGrouped: Map<String, List<EpgProgram>>,
+    playChannel: (Channel) -> Unit
+) {
+    val firstFocus = remember(channels.firstOrNull()?.id) { FocusRequester() }
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(NuriDimens.CardSpacing),
+        contentPadding = PaddingValues(vertical = 5.dp),
+        modifier = Modifier.focusProperties {
+            enter = { firstFocus }
+        }
+    ) {
+        items(channels, key = { it.id }) { ch ->
+            val (now, next) = EpgMatch.nowNextFor(epgGrouped, ch)
+            ChannelCard(
+                ch, now?.title ?: "",
+                favorites.any { it.channelId == ch.id }, strings,
+                modifier = if (ch.id == channels.firstOrNull()?.id) {
+                    Modifier.focusRequester(firstFocus)
+                } else Modifier,
+                progress = now.progress(),
+                nextTitle = next?.title ?: "",
+                onToggleFavorite = { vm.toggleFavorite(ch) },
+                onClick = { playChannel(ch) },
+                onLongClick = { vm.toggleFavorite(ch) }
+            )
         }
     }
 }
@@ -369,6 +513,8 @@ private fun ChannelCard(
 @Composable
 private fun HomeScreen(
     vm: AppViewModel, strings: Strings,
+    updateAvailable: Boolean,
+    goSettings: () -> Unit,
     playChannel: (Channel) -> Unit,
     playContinue: (String, String, String, String, Long) -> Unit
 ) {
@@ -385,26 +531,13 @@ private fun HomeScreen(
     }
     val byId = remember(channels) { channels.associateBy { it.id } }
     val favChannels = favorites.mapNotNull { byId[it.channelId] }
-    val recentChannels = recents.mapNotNull { byId[it.channelId] }
+    val recentChannels = recents.mapNotNull { byId[it.channelId] }.take(12)
     val sports = remember(visible) {
         visible.filter { CategoryFilter.isSports(it.name, it.categoryName) }.take(30)
     }
-    val nowByEpg = remember(epg) {
-        epg.groupBy { it.channelEpgId }.mapValues { (_, programs) ->
-            EpgLogic.nowAndNext(programs).first?.title ?: ""
-        }
-    }
-    val nowProgramByEpg = remember(epg) {
-        epg.groupBy { it.channelEpgId }.mapValues { (_, programs) ->
-            EpgLogic.nowAndNext(programs).first
-        }
-    }
-    val nextProgramByEpg = remember(epg) {
-        epg.groupBy { it.channelEpgId }.mapValues { (_, programs) ->
-            EpgLogic.nowAndNext(programs).second
-        }
-    }
+    val epgGrouped = remember(epg) { EpgMatch.groupByChannel(epg) }
     val hero = favChannels.firstOrNull() ?: sports.firstOrNull()
+    val heroNowNext = hero?.let { EpgMatch.nowNextFor(epgGrouped, it) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -414,75 +547,73 @@ private fun HomeScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ScreenTitle(strings.home)
                 if (syncing) {
-                    Spacer(Modifier.width(18.dp))
-                    CircularProgressIndicator(color = NuriColors.Yellow, modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(14.dp))
+                    CircularProgressIndicator(
+                        color = NuriColors.Yellow, modifier = Modifier.size(19.dp)
+                    )
+                }
+                if (updateAvailable) {
+                    Spacer(Modifier.width(14.dp))
+                    TvButton("● ${strings.updateAvailable}") { goSettings() }
                 }
             }
             if (channels.isEmpty() && !syncing) {
                 Text(
-                    strings.emptyLibrary, color = NuriColors.TextSecondary, fontSize = 18.sp,
-                    modifier = Modifier.padding(top = 16.dp)
+                    strings.emptyLibrary, color = NuriColors.TextSecondary, fontSize = 15.sp,
+                    modifier = Modifier.padding(top = 12.dp)
                 )
             }
             if (channels.isEmpty() && syncing) {
-                Spacer(Modifier.height(22.dp))
-                SkeletonRow(cards = 3)
                 Spacer(Modifier.height(16.dp))
+                SkeletonRow(cards = 3)
+                Spacer(Modifier.height(12.dp))
                 SkeletonRow(cards = 3)
             }
         }
         if (hero != null) {
             item {
-                Spacer(Modifier.height(20.dp))
-                HeroCard(
-                    channel = hero,
-                    nowTitle = nowByEpg[hero.epgId] ?: "",
-                    nowProgram = nowProgramByEpg[hero.epgId],
-                    nextTitle = nextProgramByEpg[hero.epgId]?.title ?: "",
-                    progress = nowProgramByEpg[hero.epgId].progress(),
-                    strings = strings,
-                    onClick = { playChannel(hero) },
-                    onLongClick = { vm.toggleFavorite(hero) }
-                )
+                Spacer(Modifier.height(14.dp))
+                // Not full width: focus below should land on the first card.
+                Box(modifier = Modifier.fillMaxWidth(0.74f)) {
+                    HeroCard(
+                        channel = hero,
+                        nowTitle = heroNowNext?.first?.title ?: "",
+                        nowProgram = heroNowNext?.first,
+                        nextTitle = heroNowNext?.second?.title ?: "",
+                        progress = heroNowNext?.first.progress(),
+                        strings = strings,
+                        onClick = { playChannel(hero) },
+                        onLongClick = { vm.toggleFavorite(hero) }
+                    )
+                }
             }
         }
         if (favChannels.isNotEmpty()) {
             item { SectionTitle("★ ${strings.favoritesTitle}") }
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(NuriDimens.CardSpacing), contentPadding = PaddingValues(vertical = 6.dp)) {
-                    items(favChannels, key = { it.id }) { ch ->
-                        ChannelCard(ch, nowByEpg[ch.epgId] ?: "", true, strings,
-                            progress = nowProgramByEpg[ch.epgId].progress(),
-                            onClick = { playChannel(ch) },
-                            onLongClick = { vm.toggleFavorite(ch) })
-                    }
-                }
-            }
+            item { ChannelRow(favChannels, vm, strings, favorites, epgGrouped, playChannel) }
         }
         if (sports.isNotEmpty()) {
-            item { SectionTitle("⚽ ${strings.sportsNow}") }
+            item { SectionTitle(strings.sportsNow) }
+            item { ChannelRow(sports, vm, strings, favorites, epgGrouped, playChannel) }
+        }
+        if (visible.isNotEmpty()) {
+            item { SectionTitle(strings.allChannels) }
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(NuriDimens.CardSpacing), contentPadding = PaddingValues(vertical = 6.dp)) {
-                    items(sports, key = { it.id }) { ch ->
-                        ChannelCard(ch, nowByEpg[ch.epgId] ?: "",
-                            favorites.any { it.channelId == ch.id }, strings,
-                            progress = nowProgramByEpg[ch.epgId].progress(),
-                            onClick = { playChannel(ch) },
-                            onLongClick = { vm.toggleFavorite(ch) })
-                    }
-                }
+                ChannelRow(
+                    visible.take(60), vm, strings, favorites, epgGrouped, playChannel
+                )
             }
         }
         if (recentChannels.isNotEmpty()) {
             item { SectionTitle(strings.recent) }
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(NuriDimens.CardSpacing), contentPadding = PaddingValues(vertical = 6.dp)) {
+                // Compact chips: recents are a shortcut, not a big row.
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp)
+                ) {
                     items(recentChannels, key = { it.id }) { ch ->
-                        ChannelCard(ch, nowByEpg[ch.epgId] ?: "",
-                            favorites.any { it.channelId == ch.id }, strings,
-                            progress = nowProgramByEpg[ch.epgId].progress(),
-                            onClick = { playChannel(ch) },
-                            onLongClick = { vm.toggleFavorite(ch) })
+                        TvButton(ch.name) { playChannel(ch) }
                     }
                 }
             }
@@ -490,38 +621,61 @@ private fun HomeScreen(
         if (continueWatching.isNotEmpty()) {
             item { SectionTitle(strings.continueWatching) }
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(NuriDimens.CardSpacing), contentPadding = PaddingValues(vertical = 6.dp)) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(NuriDimens.CardSpacing),
+                    contentPadding = PaddingValues(vertical = 5.dp)
+                ) {
                     items(continueWatching, key = { it.itemKey }) { item ->
                         TvCard(
-                            modifier = Modifier.width(240.dp),
+                            modifier = Modifier.width(204.dp),
                             onClick = {
-                                playContinue(item.itemKey, item.title, item.poster, item.streamUrl, item.positionMs)
+                                playContinue(
+                                    item.itemKey, item.title, item.poster,
+                                    item.streamUrl, item.positionMs
+                                )
                             }
                         ) {
                             Column {
                                 if (item.poster.isNotBlank()) {
-                                    AsyncImage(item.poster, null,
-                                        Modifier.fillMaxWidth().height(124.dp)
-                                            .clip(RoundedCornerShape(12.dp)),
-                                        contentScale = ContentScale.Crop)
-                                    Spacer(Modifier.height(10.dp))
+                                    AsyncImage(
+                                        item.poster, null,
+                                        Modifier.fillMaxWidth().height(96.dp)
+                                            .clip(RoundedCornerShape(9.dp)),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                    Spacer(Modifier.height(8.dp))
                                 }
-                                Text(item.title, color = NuriColors.TextPrimary, fontSize = 16.sp,
+                                Text(
+                                    item.title, color = NuriColors.TextPrimary, fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis
+                                )
                                 if (item.durationMs > 0) {
                                     val pct = (item.positionMs * 100 / item.durationMs).toInt()
-                                    Spacer(Modifier.height(9.dp))
-                                    NuriProgressBar(item.positionMs.toFloat() / item.durationMs.toFloat())
-                                    Spacer(Modifier.height(5.dp))
-                                    Text("$pct%", color = NuriColors.Yellow, fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.height(7.dp))
+                                    NuriProgressBar(
+                                        item.positionMs.toFloat() / item.durationMs.toFloat(),
+                                        height = 4.dp
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        "$pct%", color = NuriColors.Yellow, fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+        item {
+            Spacer(Modifier.height(14.dp))
+            Text(
+                strings.favoriteHint,
+                color = NuriColors.TextMuted,
+                fontSize = 12.sp
+            )
         }
     }
 }
@@ -544,17 +698,17 @@ private fun HeroCard(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(NuriColors.HeroGradient)
-                .padding(horizontal = 26.dp, vertical = 22.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (channel.logo.isNotBlank()) {
                     Box(
                         modifier = Modifier
-                            .size(92.dp)
-                            .clip(RoundedCornerShape(18.dp))
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(13.dp))
                             .background(Color(0x33FFFFFF))
-                            .border(1.dp, Color(0x33FFD400), RoundedCornerShape(18.dp))
-                            .padding(10.dp),
+                            .border(1.dp, Color(0x33FFD400), RoundedCornerShape(13.dp))
+                            .padding(7.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         AsyncImage(
@@ -562,27 +716,27 @@ private fun HeroCard(
                             modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit
                         )
                     }
-                    Spacer(Modifier.width(22.dp))
+                    Spacer(Modifier.width(16.dp))
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     LiveBadge()
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(7.dp))
                     Text(
                         nowTitle.ifBlank { channel.name },
-                        color = NuriColors.TextPrimary, fontSize = 36.sp,
+                        color = NuriColors.TextPrimary, fontSize = 24.sp,
                         fontWeight = FontWeight.Black, letterSpacing = (-0.4).sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         listOf(channel.name, channel.categoryName)
                             .filter { it.isNotBlank() }.joinToString("  ·  "),
-                        color = Color(0xFFE8E0C8), fontSize = 17.sp,
+                        color = Color(0xFFE8E0C8), fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                     if (progress != null && nowProgram != null) {
-                        Spacer(Modifier.height(14.dp))
-                        NuriProgressBar(progress, height = 6.dp)
+                        Spacer(Modifier.height(10.dp))
+                        NuriProgressBar(progress, height = 4.dp)
                         val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
@@ -607,12 +761,12 @@ private fun HeroCard(
                 Spacer(Modifier.width(18.dp))
                 Box(
                     modifier = Modifier
-                        .size(64.dp)
-                        .clip(RoundedCornerShape(32.dp))
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(23.dp))
                         .background(NuriColors.GoldGradient),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("▶", color = Color(0xFF141200), fontSize = 26.sp, fontWeight = FontWeight.Black)
+                    Text("▶", color = Color(0xFF141200), fontSize = 19.sp, fontWeight = FontWeight.Black)
                 }
             }
         }
@@ -627,14 +781,20 @@ private fun CategoryRow(
     showAll: Boolean,
     strings: Strings,
     onSelect: (String?) -> Unit,
-    onToggleShowAll: () -> Unit
+    onToggleShowAll: () -> Unit,
+    vodAll: Boolean = false
 ) {
-    val visible = remember(categories, showAll) {
-        CategoryFilter.filterByCategoryName(categories, showAll) { it.name }
+    val visible = remember(categories, showAll, vodAll) {
+        if (vodAll) {
+            // VOD: everything visible, Hebrew categories first.
+            CategoryFilter.hebrewFirst(categories) { it.name }
+        } else {
+            CategoryFilter.filterByCategoryName(categories, showAll) { it.name }
+        }
     }
     LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(vertical = 8.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(vertical = 6.dp)
     ) {
         item {
             TvButton(strings.allCategories, selected = selectedId == null) { onSelect(null) }
@@ -642,13 +802,15 @@ private fun CategoryRow(
         items(visible, key = { it.id }) { cat ->
             TvButton(cat.name, selected = selectedId == cat.id) { onSelect(cat.id) }
         }
-        item {
-            // Always last: expands the list to every country, or back to Hebrew only.
-            TvButton(
-                text = if (showAll) strings.showHebrewOnly else "🌍 ${strings.showAll}",
-                selected = showAll,
-                dashedBorder = !showAll
-            ) { onToggleShowAll() }
+        if (!vodAll) {
+            item {
+                // Always last: expands the list to every country, or back to Hebrew only.
+                TvButton(
+                    text = if (showAll) strings.showHebrewOnly else strings.showAll,
+                    selected = showAll,
+                    dashedBorder = !showAll
+                ) { onToggleShowAll() }
+            }
         }
     }
 }
@@ -670,12 +832,12 @@ private fun LiveScreen(
         val base = CategoryFilter.filterByCategoryName(channels, showAll) { it.categoryName }
         if (selectedCat == null) base else base.filter { it.categoryId == selectedCat }
     }
-    val epgByChannel = remember(epg) { epg.groupBy { it.channelEpgId } }
+    val epgGrouped = remember(epg) { EpgMatch.groupByChannel(epg) }
 
     Column(modifier = Modifier.fillMaxSize().padding(NuriDimens.ScreenPadding)) {
         ScreenTitle(strings.live)
-        Text(strings.longPressFavorite, color = NuriColors.TextMuted, fontSize = 14.sp,
-            modifier = Modifier.padding(top = 10.dp))
+        Text(strings.favoriteHint, color = NuriColors.TextMuted, fontSize = 12.sp,
+            modifier = Modifier.padding(top = 7.dp))
         CategoryRow(liveCats, selectedCat, showAll, strings,
             onSelect = { selectedCat = it },
             onToggleShowAll = { vm.toggleShowAll(); selectedCat = null })
@@ -684,7 +846,7 @@ private fun LiveScreen(
             contentPadding = PaddingValues(vertical = 8.dp)
         ) {
             items(visibleChannels, key = { it.id }) { ch ->
-                val (now, next) = EpgLogic.nowAndNext(epgByChannel[ch.epgId] ?: emptyList())
+                val (now, next) = EpgMatch.nowNextFor(epgGrouped, ch)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -695,6 +857,7 @@ private fun LiveScreen(
                         modifier = Modifier.weight(1f),
                         progress = now.progress(),
                         nextTitle = next?.title ?: "",
+                        onToggleFavorite = { vm.toggleFavorite(ch) },
                         onClick = { play(ch) },
                         onLongClick = { vm.toggleFavorite(ch) }
                     )
@@ -718,7 +881,7 @@ private fun GuideScreen(
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     Column(modifier = Modifier.fillMaxSize().padding(NuriDimens.ScreenPadding)) {
         ScreenTitle(channel.name)
-        Text(strings.guide, color = NuriColors.TextSecondary, fontSize = 18.sp,
+        Text(strings.guide, color = NuriColors.TextSecondary, fontSize = 15.sp,
             modifier = Modifier.padding(top = 10.dp))
         TvButton("▶ ${strings.play}", modifier = Modifier.padding(vertical = 14.dp)) { play() }
         if (loading) {
@@ -728,7 +891,7 @@ private fun GuideScreen(
             Spacer(Modifier.height(12.dp))
             SkeletonRow(cards = 1, cardHeight = 72.dp)
         } else if (programs.isEmpty()) {
-            Text(strings.noResults, color = NuriColors.TextSecondary, fontSize = 18.sp)
+            Text(strings.noResults, color = NuriColors.TextSecondary, fontSize = 15.sp)
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(programs, key = { it.startMs }) { p ->
@@ -738,17 +901,17 @@ private fun GuideScreen(
                         Text(
                             "${timeFmt.format(Date(p.startMs))} - ${timeFmt.format(Date(p.endMs))}",
                             color = if (isNow) NuriColors.Yellow else NuriColors.TextSecondary,
-                            fontSize = 16.sp, fontWeight = FontWeight.Bold
+                            fontSize = 13.sp, fontWeight = FontWeight.Bold
                         )
                         Spacer(Modifier.width(16.dp))
                         Column {
                             Text(
                                 (if (isNow) "● " else "") + p.title,
-                                color = NuriColors.TextPrimary, fontSize = 18.sp,
+                                color = NuriColors.TextPrimary, fontSize = 15.sp,
                                 fontWeight = if (isNow) FontWeight.Bold else FontWeight.Normal
                             )
                             if (p.description.isNotBlank()) {
-                                Text(p.description, color = NuriColors.TextSecondary, fontSize = 14.sp,
+                                Text(p.description, color = NuriColors.TextSecondary, fontSize = 12.sp,
                                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                             if (isNow) {
@@ -777,10 +940,14 @@ private fun VodScreen(
 
     val kind = if (isSeries) "series" else "vod"
     val cats = categories.filter { it.kind == kind }
-    val items = remember(vod, showAll, selectedCat, isSeries) {
+    // VOD shows all categories by default (Hebrew first), unlike live channels.
+    val items = remember(vod, selectedCat, isSeries) {
         val base = vod.filter { it.isSeries == isSeries }
-        val filtered = CategoryFilter.filterByCategoryName(base, showAll) { it.categoryName }
-        if (selectedCat == null) filtered else filtered.filter { it.categoryId == selectedCat }
+        val ordered = base.sortedWith(
+            compareByDescending<VodItem> { CategoryFilter.isHebrewCategory(it.categoryName) }
+                .thenBy { it.name.lowercase() }
+        )
+        if (selectedCat == null) ordered else ordered.filter { it.categoryId == selectedCat }
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(NuriDimens.ScreenPadding)) {
@@ -788,12 +955,13 @@ private fun VodScreen(
         Spacer(Modifier.height(8.dp))
         CategoryRow(cats, selectedCat, showAll, strings,
             onSelect = { selectedCat = it },
-            onToggleShowAll = { vm.toggleShowAll(); selectedCat = null })
+            onToggleShowAll = { selectedCat = null },
+            vodAll = true)
         if (items.isEmpty()) {
-            Text(strings.emptyLibrary, color = NuriColors.TextSecondary, fontSize = 18.sp)
+            Text(strings.emptyLibrary, color = NuriColors.TextSecondary, fontSize = 15.sp)
         }
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(180.dp),
+            columns = GridCells.Adaptive(152.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(vertical = 8.dp)
@@ -803,12 +971,12 @@ private fun VodScreen(
                     Column {
                         if (item.poster.isNotBlank()) {
                             AsyncImage(item.poster, null,
-                                Modifier.fillMaxWidth().height(224.dp)
+                                Modifier.fillMaxWidth().height(188.dp)
                                     .clip(RoundedCornerShape(12.dp)),
                                 contentScale = ContentScale.Crop)
                             Spacer(Modifier.height(10.dp))
                         }
-                        Text(item.name, color = NuriColors.TextPrimary, fontSize = 16.sp,
+                        Text(item.name, color = NuriColors.TextPrimary, fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (item.rating.isNotBlank()) {
@@ -835,7 +1003,7 @@ private fun SeriesDetailScreen(
     }
     Column(modifier = Modifier.fillMaxSize().padding(NuriDimens.ScreenPadding)) {
         ScreenTitle(item.name)
-        Text(strings.episodes, color = NuriColors.TextSecondary, fontSize = 18.sp,
+        Text(strings.episodes, color = NuriColors.TextSecondary, fontSize = 15.sp,
             modifier = Modifier.padding(top = 10.dp))
         Spacer(Modifier.height(14.dp))
         if (loading) {
@@ -846,14 +1014,14 @@ private fun SeriesDetailScreen(
             SkeletonRow(cards = 1, cardHeight = 64.dp)
         }
         else if (episodes.isEmpty()) {
-            Text(strings.noResults, color = NuriColors.TextSecondary, fontSize = 18.sp)
+            Text(strings.noResults, color = NuriColors.TextSecondary, fontSize = 15.sp)
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(episodes, key = { it.id }) { ep ->
                 TvCard(modifier = Modifier.fillMaxWidth(), onClick = { playEpisode(ep) }) {
                     Text(
                         "${strings.season} ${ep.season} · E${ep.episode} · ${ep.title}",
-                        color = NuriColors.TextPrimary, fontSize = 18.sp
+                        color = NuriColors.TextPrimary, fontSize = 15.sp
                     )
                 }
             }
@@ -868,26 +1036,26 @@ private fun FavoritesScreen(vm: AppViewModel, strings: Strings, play: (Channel) 
     val epg by vm.epg.collectAsState()
     val byId = remember(channels) { channels.associateBy { it.id } }
     val favChannels = favorites.mapNotNull { byId[it.channelId] }
-    val nowByEpg = remember(epg) {
-        epg.groupBy { it.channelEpgId }.mapValues { (_, p) ->
-            EpgLogic.nowAndNext(p).first?.title ?: ""
-        }
-    }
+    val epgGrouped = remember(epg) { EpgMatch.groupByChannel(epg) }
     Column(modifier = Modifier.fillMaxSize().padding(NuriDimens.ScreenPadding)) {
         ScreenTitle("★ ${strings.favoritesTitle}")
         Spacer(Modifier.height(8.dp))
         if (favChannels.isEmpty()) {
-            Text(strings.noFavorites, color = NuriColors.TextSecondary, fontSize = 18.sp)
+            Text(strings.noFavorites, color = NuriColors.TextSecondary, fontSize = 15.sp)
         }
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(vertical = 12.dp)
         ) {
             items(favChannels, key = { it.id }) { ch ->
+                val (now, next) = EpgMatch.nowNextFor(epgGrouped, ch)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    ChannelCard(ch, nowByEpg[ch.epgId] ?: "", true, strings,
+                    ChannelCard(ch, now?.title ?: "", true, strings,
                         modifier = Modifier.weight(1f),
+                        progress = now.progress(),
+                        nextTitle = next?.title ?: "",
+                        onToggleFavorite = { vm.toggleFavorite(ch) },
                         onClick = { play(ch) },
                         onLongClick = { vm.toggleFavorite(ch) })
                     TvButton("↑ ${strings.moveUp}") { vm.moveFavorite(ch.id, -1) }
@@ -908,15 +1076,17 @@ private fun SearchScreen(
 ) {
     val channels by vm.channels.collectAsState()
     val vod by vm.vod.collectAsState()
+    val favorites by vm.favorites.collectAsState()
+    val epg by vm.epg.collectAsState()
     val showAll by vm.showAllCategories.collectAsState()
     var query by remember { mutableStateOf("") }
 
     val visibleChannels = remember(channels, showAll) {
         CategoryFilter.filterByCategoryName(channels, showAll) { it.categoryName }
     }
-    val visibleVod = remember(vod, showAll) {
-        CategoryFilter.filterByCategoryName(vod, showAll) { it.categoryName }
-    }
+    // VOD search covers everything, like the VOD screens.
+    val visibleVod = vod
+    val epgGrouped = remember(epg) { EpgMatch.groupByChannel(epg) }
     val q = query.trim().lowercase()
     val channelResults = if (q.isEmpty()) emptyList()
         else visibleChannels.filter { it.name.lowercase().contains(q) }.take(50)
@@ -939,20 +1109,28 @@ private fun SearchScreen(
             modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp)
         )
         if (q.isNotEmpty() && channelResults.isEmpty() && vodResults.isEmpty()) {
-            Text(strings.noResults, color = NuriColors.TextSecondary, fontSize = 18.sp)
+            Text(strings.noResults, color = NuriColors.TextSecondary, fontSize = 15.sp)
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(channelResults, key = { it.id }) { ch ->
-                ChannelCard(ch, "", false, strings, modifier = Modifier.fillMaxWidth(),
+                val (now, next) = EpgMatch.nowNextFor(epgGrouped, ch)
+                ChannelCard(
+                    ch, now?.title ?: "",
+                    favorites.any { it.channelId == ch.id }, strings,
+                    modifier = Modifier.fillMaxWidth(),
+                    progress = now.progress(),
+                    nextTitle = next?.title ?: "",
+                    onToggleFavorite = { vm.toggleFavorite(ch) },
                     onClick = { playChannel(ch) },
-                    onLongClick = { vm.toggleFavorite(ch) })
+                    onLongClick = { vm.toggleFavorite(ch) }
+                )
             }
             items(vodResults, key = { it.id }) { item ->
                 TvCard(modifier = Modifier.fillMaxWidth(),
                     onClick = { if (item.isSeries) openSeries(item) else playMovie(item) }) {
                     Text(
                         "${if (item.isSeries) strings.series else strings.movies} · ${item.name}",
-                        color = NuriColors.TextPrimary, fontSize = 18.sp
+                        color = NuriColors.TextPrimary, fontSize = 15.sp
                     )
                 }
             }
@@ -966,6 +1144,7 @@ private fun MultiPickScreen(vm: AppViewModel, strings: Strings, start: (List<Cha
     val favorites by vm.favorites.collectAsState()
     val showAll by vm.showAllCategories.collectAsState()
     var selected by remember { mutableStateOf<List<Channel>>(emptyList()) }
+    val canStart = selected.size == 2 || selected.size == 4
 
     val visible = remember(channels, showAll, favorites) {
         val base = CategoryFilter.filterByCategoryName(channels, showAll) { it.categoryName }
@@ -973,36 +1152,79 @@ private fun MultiPickScreen(vm: AppViewModel, strings: Strings, start: (List<Cha
         base.sortedByDescending { it.id in favIds }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(NuriDimens.ScreenPadding)) {
-        ScreenTitle(strings.multiView)
-        Text(strings.multiPick, color = NuriColors.Yellow, fontSize = 20.sp,
-            fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
-        Text(strings.multiHint, color = NuriColors.TextSecondary, fontSize = 15.sp)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.padding(vertical = 14.dp)
-        ) {
-            TvButton("${strings.startMulti} (${selected.size})") {
-                if (selected.size == 2 || selected.size == 4) start(selected)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onKeyEvent { ev ->
+                // Remote Play button starts immediately, wherever focus is.
+                if (ev.type == KeyEventType.KeyDown && canStart &&
+                    (ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY ||
+                        ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                ) {
+                    start(selected)
+                    true
+                } else false
             }
-            TvButton(strings.remove) { selected = emptyList() }
+    ) {
+        Column(modifier = Modifier.fillMaxSize().padding(NuriDimens.ScreenPadding)) {
+            ScreenTitle(strings.multiView)
+            Text(
+                strings.multiPick, color = NuriColors.Yellow, fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 9.dp)
+            )
+            Text(strings.multiHint, color = NuriColors.TextSecondary, fontSize = 13.sp)
+            Text(strings.multiStartHint, color = NuriColors.TextMuted, fontSize = 12.sp)
+            Spacer(Modifier.height(10.dp))
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+                contentPadding = PaddingValues(bottom = 86.dp)
+            ) {
+                items(visible.take(200), key = { it.id }) { ch ->
+                    val isSelected = selected.any { it.id == ch.id }
+                    ChannelCard(
+                        ch,
+                        if (isSelected) "✓ ${selected.indexOfFirst { it.id == ch.id } + 1}" else "",
+                        favorites.any { it.channelId == ch.id }, strings,
+                        modifier = Modifier.fillMaxWidth(),
+                        onToggleFavorite = { vm.toggleFavorite(ch) },
+                        onClick = {
+                            selected = when {
+                                isSelected -> selected.filter { it.id != ch.id }
+                                selected.size < 4 -> selected + ch
+                                else -> selected
+                            }
+                        },
+                        onLongClick = { vm.toggleFavorite(ch) }
+                    )
+                }
+            }
         }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(visible.take(200), key = { it.id }) { ch ->
-                val isSelected = selected.any { it.id == ch.id }
-                ChannelCard(
-                    ch, if (isSelected) "✓ ${selected.indexOfFirst { it.id == ch.id } + 1}" else "",
-                    favorites.any { it.channelId == ch.id }, strings,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        selected = when {
-                            isSelected -> selected.filter { it.id != ch.id }
-                            selected.size < 4 -> selected + ch
-                            else -> selected
-                        }
-                    },
-                    onLongClick = { vm.toggleFavorite(ch) }
-                )
+        // Sticky start bar: always reachable, no scrolling back to the top.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(Color(0xE60B0B0C))
+                .border(width = 1.dp, color = NuriColors.BorderSoft)
+                .padding(horizontal = 22.dp, vertical = 12.dp)
+        ) {
+            Text(
+                if (canStart) "${selected.size} ✓" else strings.pickMore,
+                color = if (canStart) NuriColors.Yellow else NuriColors.TextSecondary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            if (selected.isNotEmpty()) {
+                TvButton(strings.remove) { selected = emptyList() }
+            }
+            TvButton(
+                text = "${strings.startMulti} (${selected.size})",
+                selected = canStart
+            ) {
+                if (canStart) start(selected)
             }
         }
     }
@@ -1014,6 +1236,8 @@ private fun SettingsScreen(vm: AppViewModel, strings: Strings, onDisconnected: (
     val buffer by vm.bufferSeconds.collectAsState()
     val syncing by vm.syncing.collectAsState()
     val syncError by vm.syncError.collectAsState()
+    val syncSummary by vm.syncSummary.collectAsState()
+    val updateState by vm.updates.state.collectAsState()
     var message by remember { mutableStateOf<String?>(null) }
 
     Column(
@@ -1029,7 +1253,7 @@ private fun SettingsScreen(vm: AppViewModel, strings: Strings, onDisconnected: (
         }
 
         SectionTitle(strings.buffer)
-        Text(strings.bufferHint, color = NuriColors.TextSecondary, fontSize = 15.sp)
+        Text(strings.bufferHint, color = NuriColors.TextSecondary, fontSize = 13.sp)
         Row(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.padding(top = 10.dp)
@@ -1044,7 +1268,7 @@ private fun SettingsScreen(vm: AppViewModel, strings: Strings, onDisconnected: (
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(color = NuriColors.Yellow, modifier = Modifier.size(24.dp))
                 Spacer(Modifier.width(12.dp))
-                Text(strings.refreshing, color = NuriColors.TextPrimary, fontSize = 17.sp)
+                Text(strings.refreshing, color = NuriColors.TextPrimary, fontSize = 14.sp)
             }
         } else {
             TvButton(strings.refreshContent) {
@@ -1053,22 +1277,78 @@ private fun SettingsScreen(vm: AppViewModel, strings: Strings, onDisconnected: (
             }
         }
         message?.let {
-            Text(it, color = NuriColors.Yellow, fontSize = 16.sp, modifier = Modifier.padding(top = 10.dp))
+            Text(it, color = NuriColors.Yellow, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
         }
         syncError?.let {
             Text(it, color = NuriColors.Error, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
         }
 
-        Spacer(Modifier.height(32.dp))
+        SectionTitle(strings.updateTitle)
+        Text(
+            "${strings.currentVersion}: ${vm.updates.currentVersionName} " +
+                "(${vm.updates.currentVersionCode})",
+            color = NuriColors.TextSecondary, fontSize = 14.sp
+        )
+        Spacer(Modifier.height(10.dp))
+        when (val st = updateState) {
+            is UpdateState.Checking -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(color = NuriColors.Yellow, modifier = Modifier.size(19.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(strings.loading, color = NuriColors.TextPrimary, fontSize = 14.sp)
+            }
+            is UpdateState.Available -> {
+                Text(
+                    "${strings.updateAvailable}: ${st.info.versionName} (${st.info.versionCode})",
+                    color = NuriColors.Yellow, fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                if (st.info.notes.isNotBlank()) {
+                    Text(st.info.notes, color = NuriColors.TextSecondary, fontSize = 13.sp)
+                }
+                Spacer(Modifier.height(9.dp))
+                TvButton(strings.downloadInstall, selected = true) { vm.downloadUpdate() }
+            }
+            is UpdateState.Downloading -> {
+                Text(
+                    "${strings.downloading} ${st.percent}%",
+                    color = NuriColors.Yellow, fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(8.dp))
+                NuriProgressBar(st.percent / 100f, modifier = Modifier.width(360.dp), height = 5.dp)
+            }
+            is UpdateState.NeedsInstallPermission -> {
+                Text(strings.allowInstall, color = NuriColors.Yellow, fontSize = 14.sp)
+                Spacer(Modifier.height(9.dp))
+                TvButton(strings.downloadInstall, selected = true) { vm.downloadUpdate() }
+            }
+            is UpdateState.UpToDate -> {
+                Text(strings.upToDate, color = NuriColors.TextSecondary, fontSize = 14.sp)
+                Spacer(Modifier.height(9.dp))
+                TvButton(strings.checkUpdates) { vm.checkForUpdates() }
+            }
+            is UpdateState.Failed -> {
+                Text(strings.updateFailed, color = NuriColors.Error, fontSize = 14.sp)
+                Spacer(Modifier.height(9.dp))
+                TvButton(strings.checkUpdates) { vm.checkForUpdates() }
+            }
+            is UpdateState.Idle -> TvButton(strings.checkUpdates) { vm.checkForUpdates() }
+        }
+        if (syncSummary.isNotBlank()) {
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "${strings.syncSummary}: $syncSummary",
+                color = NuriColors.TextMuted, fontSize = 12.sp
+            )
+        }
+
+        Spacer(Modifier.height(26.dp))
         TvButton(strings.disconnect) {
             vm.disconnect()
             onDisconnected()
         }
-        Text(
-            "Nuri TV 1.0.0 · 🖤💛",
-            color = NuriColors.TextSecondary, fontSize = 14.sp,
-            modifier = Modifier.padding(top = 20.dp)
-        )
+        Spacer(Modifier.height(18.dp))
+        NuriWordmark(fontSize = 17.sp)
     }
 }
 
@@ -1092,13 +1372,13 @@ private fun SetupScreen(vm: AppViewModel, strings: Strings, onConnected: () -> U
     )
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(48.dp)
+        modifier = Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 28.dp)
             .verticalScroll(rememberScrollState())
     ) {
-        Text("NURI TV 🖤💛", style = GoldTextStyle, fontSize = 48.sp, letterSpacing = 1.sp)
+        NuriWordmark(fontSize = 34.sp)
         Spacer(Modifier.height(10.dp))
-        Text(strings.setupTitle, color = NuriColors.TextPrimary, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-        Text(strings.credentialsNote, color = NuriColors.TextSecondary, fontSize = 16.sp,
+        Text(strings.setupTitle, color = NuriColors.TextPrimary, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        Text(strings.credentialsNote, color = NuriColors.TextSecondary, fontSize = 13.sp,
             modifier = Modifier.padding(top = 6.dp))
 
         Row(
@@ -1130,7 +1410,7 @@ private fun SetupScreen(vm: AppViewModel, strings: Strings, onConnected: () -> U
             ) {
                 CircularProgressIndicator(color = NuriColors.Yellow)
                 Spacer(Modifier.width(14.dp))
-                Text(strings.connecting, color = NuriColors.TextPrimary, fontSize = 18.sp)
+                Text(strings.connecting, color = NuriColors.TextPrimary, fontSize = 15.sp)
             }
         } else {
             Row(
@@ -1161,7 +1441,7 @@ private fun SetupScreen(vm: AppViewModel, strings: Strings, onConnected: () -> U
             }
         }
         if (failed) {
-            Text(strings.connectionFailed, color = NuriColors.Error, fontSize = 18.sp)
+            Text(strings.connectionFailed, color = NuriColors.Error, fontSize = 15.sp)
         }
     }
 }

@@ -1,7 +1,11 @@
 package com.nuri.tv
 
 import com.nuri.tv.data.CategoryFilter
+import com.nuri.tv.data.Channel
 import com.nuri.tv.data.EpgLogic
+import com.nuri.tv.data.EpgMatch
+import com.nuri.tv.data.QualityLogic
+import com.nuri.tv.data.UpdateLogic
 import com.nuri.tv.data.EpgProgram
 import com.nuri.tv.data.M3uParser
 import com.nuri.tv.data.XmltvParser
@@ -64,6 +68,52 @@ class ParserTest {
         val t = XmltvParser.parseXmltvTime("20270101193000 +0200")
         assertTrue(t > 0)
         assertEquals(0L, XmltvParser.parseXmltvTime("bad"))
+    }
+
+    @Test
+    fun epgMatchingToleratesIdVariants() {
+        val programs = listOf(
+            EpgProgram("Sport-1.HD", "Match", "", 0, 10),
+            EpgProgram("other", "Show", "", 0, 10)
+        )
+        val grouped = EpgMatch.groupByChannel(programs)
+        val channel = Channel("live-1", "Sport 1", "c", epgId = "sport_1 hd")
+        assertEquals("Match", EpgMatch.programsFor(grouped, channel).first().title)
+        val noId = Channel("live-2", "Sport 1", "c", epgId = "")
+        assertTrue(EpgMatch.programsFor(grouped, noId).isEmpty())
+    }
+
+    @Test
+    fun qualityVariantMatching() {
+        val hd = Channel("1", "Sport 1 HD", "c")
+        val fhd = Channel("2", "Sport 1 FHD", "c")
+        val other = Channel("3", "Sport 2 4K", "c")
+        val plain = Channel("4", "Sport 1", "c")
+        assertEquals("2", QualityLogic.higherQualityVariant(hd, listOf(hd, fhd, other))?.id)
+        assertEquals("2", QualityLogic.higherQualityVariant(plain, listOf(plain, fhd, other))?.id)
+        // No sideways suggestion from plain to HD only.
+        assertEquals(null, QualityLogic.higherQualityVariant(plain, listOf(plain, hd, other)))
+        assertEquals("sport 1", QualityLogic.baseName("IL | Sport 1 [FHD]".replace("IL | ", "")))
+    }
+
+    @Test
+    fun vodHebrewFirstKeepsEverything() {
+        val names = listOf("FR | Movies", "Hebrew | Movies", "UK | Series")
+        val ordered = CategoryFilter.hebrewFirst(names) { it }
+        assertEquals(3, ordered.size)
+        assertEquals("Hebrew | Movies", ordered.first())
+    }
+
+    @Test
+    fun updateVersionParsing() {
+        val info = UpdateLogic.parse(
+            """{"versionCode": 3, "versionName": "1.2.0", "apkUrl": "https://example.com/a.apk"}"""
+        )
+        assertEquals(3, info?.versionCode)
+        assertEquals("1.2.0", info?.versionName)
+        assertTrue(UpdateLogic.isNewer(info!!, 2))
+        assertFalse(UpdateLogic.isNewer(info, 3))
+        assertEquals(null, UpdateLogic.parse("not json"))
     }
 
     @Test

@@ -1,6 +1,11 @@
 package com.nuri.tv.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -14,6 +19,10 @@ class Repository(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
+
+    /** Last sync counts/warnings, shown in Settings for honest diagnostics. */
+    var lastSyncSummary: String = ""
+        private set
 
     fun xtream(): XtreamApi? =
         if (settings.hasXtream) XtreamApi(settings.server, settings.username, settings.password)
@@ -40,8 +49,13 @@ class Repository(
         val catNames = allCats.associate { it.id to it.name }
 
         val channels = api.liveStreams(catNames)
-        val movies = runCatching { api.vodStreams(catNames) }.getOrDefault(emptyList())
-        val series = runCatching { api.seriesList(catNames) }.getOrDefault(emptyList())
+        val warnings = mutableListOf<String>()
+        val movies = runCatching { api.vodStreams(catNames) }
+            .onFailure { warnings += "VOD: ${it.message}" }
+            .getOrDefault(emptyList())
+        val series = runCatching { api.seriesList(catNames) }
+            .onFailure { warnings += "Series: ${it.message}" }
+            .getOrDefault(emptyList())
 
         dao.clearCategories()
         dao.clearChannels()
@@ -53,18 +67,61 @@ class Repository(
         (movies + series).chunked(500).forEach { chunk ->
             dao.upsertVod(chunk.map { VodEntity.of(it) })
         }
-        syncEpg(api, channels)
+        val epgCount = syncEpg(api, channels)
+        lastSyncSummary = buildString {
+            append("${channels.size} channels · ${movies.size} movies · ")
+            append("${series.size} series · $epgCount guide entries")
+            if (warnings.isNotEmpty()) append("\n" + warnings.joinToString("\n"))
+        }
     }
 
-    private suspend fun syncEpg(api: XtreamApi, channels: List<Channel>) {
+    private suspend fun syncEpg(api: XtreamApi, channels: List<Channel>): Int {
         val wanted = channels.map { it.epgId }.filter { it.isNotBlank() }.toSet()
-        val programs = runCatching { api.xmltvEpg(wanted) }.getOrDefault(emptyList())
+        val wantedNames = channels.filter { it.epgId.isNotBlank() }
+            .associate { EpgMatch.normalizeName(it.name) to it.epgId }
+        val programs = runCatching { api.xmltvEpg(wanted, wantedNames) }
+            .getOrDefault(emptyList())
         if (programs.isNotEmpty()) {
             programs.chunked(500).forEach { chunk ->
                 dao.upsertEpg(chunk.map { EpgEntity.of(it) })
             }
         }
+        // XMLTV ids often do not match epg_channel_id. For the channels Or
+        // actually watches (Hebrew / sports) with no guide coverage, fall
+        // back to per-channel short EPG so Home and the player show now/next.
+        val covered = programs.map { EpgMatch.normalizeId(it.channelEpgId) }.toSet()
+        val now = System.currentTimeMillis()
+        val coveredNow = programs
+            .filter { it.startMs <= now && it.endMs > now }
+            .map { EpgMatch.normalizeId(it.channelEpgId) }.toSet()
+        val missing = channels
+            .filter { it.epgId.isNotBlank() }
+            .filter {
+                CategoryFilter.isHebrewCategory(it.categoryName) ||
+                    CategoryFilter.isSports(it.name, it.categoryName)
+            }
+            .filter { EpgMatch.normalizeId(it.epgId) !in coveredNow }
+            .take(80)
+        var fetchedCount = 0
+        if (missing.isNotEmpty()) {
+            val semaphore = Semaphore(8)
+            val fetched = coroutineScope {
+                missing.map { ch ->
+                    async(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            runCatching { api.shortEpg(ch.id, ch.epgId) }
+                                .getOrDefault(emptyList())
+                        }
+                    }
+                }.awaitAll().flatten()
+            }
+            fetchedCount = fetched.size
+            fetched.chunked(500).forEach { chunk ->
+                dao.upsertEpg(chunk.map { EpgEntity.of(it) })
+            }
+        }
         dao.pruneEpg(System.currentTimeMillis() - 12 * 3600_000L)
+        return programs.size + fetchedCount
     }
 
     private suspend fun syncM3u(url: String) {
@@ -87,6 +144,8 @@ class Repository(
         }
         if (result.epgUrl.isNotBlank()) {
             val wanted = result.channels.map { it.epgId }.filter { it.isNotBlank() }.toSet()
+            val wantedNames = result.channels.filter { it.epgId.isNotBlank() }
+                .associate { EpgMatch.normalizeName(it.name) to it.epgId }
             val epgText = runCatching {
                 withContext(Dispatchers.IO) {
                     val req = Request.Builder().url(result.epgUrl).build()
@@ -94,7 +153,7 @@ class Repository(
                 }
             }.getOrDefault("")
             if (epgText.isNotBlank()) {
-                val programs = XmltvParser.parse(epgText, wanted)
+                val programs = XmltvParser.parse(epgText, wanted, wantedNames = wantedNames)
                 programs.chunked(500).forEach { chunk ->
                     dao.upsertEpg(chunk.map { EpgEntity.of(it) })
                 }
@@ -131,6 +190,15 @@ class Repository(
         dao.clearVod()
         dao.upsertCategories(cats.map { CategoryEntity.of(it) })
         dao.upsertChannels(channels.map { ChannelEntity.of(it) })
+        dao.upsertVod(
+            listOf(
+                VodItem(
+                    "vod-demo-1", "Demo Movie", cats[2].id, cats[2].name, "",
+                    sample, "m3u8", "8.5", isSeries = false
+                )
+            ).map { VodEntity.of(it) }
+        )
         dao.upsertEpg(epg.map { EpgEntity.of(it) })
+        lastSyncSummary = "demo"
     }
 }

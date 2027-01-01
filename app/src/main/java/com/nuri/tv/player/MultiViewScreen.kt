@@ -62,7 +62,7 @@ fun MultiViewScreen(
     var focusedIndex by remember { mutableStateOf(0) }
 
     if (panes.size <= 2) {
-        Row(modifier = Modifier.fillMaxSize().background(Color.Black).padding(10.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+        Row(modifier = Modifier.fillMaxSize().background(Color.Black).padding(8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
             panes.forEachIndexed { index, channel ->
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     MultiPane(
@@ -76,7 +76,7 @@ fun MultiViewScreen(
             }
         }
     } else {
-        Column(modifier = Modifier.fillMaxSize().background(Color.Black).padding(10.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.fillMaxSize().background(Color.Black).padding(8.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
             for (row in 0 until 2) {
                 Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
                     for (col in 0 until 2) {
@@ -177,9 +177,9 @@ private fun MultiPane(
                 .padding(horizontal = 13.dp, vertical = 6.dp)
         ) {
             Text(
-                text = if (focused) "🔊 ${strings.audio}" else "🔇",
+                text = if (focused) strings.audio else strings.muted,
                 color = if (focused) Color(0xFF141200) else Color(0xFFBBBBBB),
-                fontSize = 14.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -195,7 +195,7 @@ private fun MultiPane(
             Text(
                 text = channel.name,
                 color = if (focused) Color(0xFF141200) else Color.White,
-                fontSize = 16.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Bold
             )
         }
