@@ -13,8 +13,8 @@ android {
         applicationId = "com.nuri.tv"
         minSdk = 23
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
     }
 
     // CI signs every build with one permanent key so updates install over each other.

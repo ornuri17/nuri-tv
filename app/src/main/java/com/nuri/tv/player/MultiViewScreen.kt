@@ -195,7 +195,7 @@ private fun MultiPane(
             Text(
                 text = channel.name,
                 color = if (focused) Color(0xFF141200) else Color.White,
-                fontSize = 14.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -209,8 +209,8 @@ private fun MultiPane(
                     .padding(horizontal = 24.dp, vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(strings.playbackError, color = NuriColors.Error, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text(strings.streamBlocked, color = Color.White, fontSize = 14.sp)
+                Text(strings.playbackError, color = NuriColors.Error, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(strings.streamBlocked, color = Color.White, fontSize = 13.5.sp)
             }
         }
     }

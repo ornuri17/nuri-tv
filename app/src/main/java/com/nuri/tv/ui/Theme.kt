@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,7 +49,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -113,8 +118,8 @@ object NuriDimens {
     // Delicate 10-foot scale: a 1080p TV is only ~540dp tall, so every
     // size here is tuned to stay elegant while focus stays unmistakable.
     val ScreenPadding = 22.dp
-    val CardRadius = 14.dp
-    val ButtonRadius = 12.dp
+    val CardRadius = 12.dp
+    val ButtonRadius = 10.dp
     val PillRadius = 999.dp
     val FocusBorder = 2.dp
     val CardSpacing = 12.dp
@@ -215,7 +220,7 @@ fun TvButton(
         animationSpec = tween(220),
         label = "buttonIndicator"
     )
-    val shape = RoundedCornerShape(NuriDimens.PillRadius)
+    val shape = RoundedCornerShape(NuriDimens.ButtonRadius)
     Box(
         modifier = modifier
             .scale(scale)
@@ -240,7 +245,7 @@ fun TvButton(
                                 width = 1.5f,
                                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
                             ),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f)
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(NuriDimens.ButtonRadius.toPx())
                         )
                     }
                 } else {
@@ -257,7 +262,7 @@ fun TvButton(
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable { onClick() }
-            .padding(horizontal = 15.dp, vertical = 8.dp)
+            .padding(horizontal = 14.dp, vertical = 7.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             // Selected indicator: slim gold bar that fades/slides in.
@@ -273,7 +278,7 @@ fun TvButton(
             Text(
                 text = text,
                 color = textColor,
-                fontSize = 15.sp,
+                fontSize = 14.sp,
                 fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
                 letterSpacing = 0.1.sp,
                 maxLines = 1,
@@ -290,7 +295,7 @@ fun ScreenTitle(text: String, modifier: Modifier = Modifier) {
         Text(
             text,
             color = NuriColors.TextPrimary,
-            fontSize = 27.sp,
+            fontSize = 25.sp,
             fontWeight = FontWeight.Black,
             letterSpacing = (-0.5).sp
         )
@@ -321,7 +326,7 @@ fun SectionTitle(text: String) {
         Text(
             text,
             color = NuriColors.TextPrimary,
-            fontSize = 19.sp,
+            fontSize = 18.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.2.sp
         )
@@ -442,29 +447,43 @@ fun SkeletonRow(cards: Int = 3, cardHeight: Dp = 78.dp) {
 
 /** Gold gradient text style for the wordmark. */
 val GoldTextStyle: TextStyle
-    get() = TextStyle(brush = NuriColors.GoldGradient, fontWeight = FontWeight.Black)
+    get() = TextStyle(
+        brush = NuriColors.GoldGradient,
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.ExtraBold,
+        letterSpacing = (-0.4).sp,
+        textDirection = TextDirection.Ltr
+    )
 
-/** Premium wordmark: "Nuri" in gold, "TV" in warm white, thin gold rule. No emoji. */
+/**
+ * Premium wordmark: "Nuri" in gold extra-bold, "TV" in warm white light
+ * with wide tracking, thin gold rule. Always left-to-right, even inside
+ * the Hebrew RTL UI, so it never reads "TV Nuri". No emoji.
+ */
 @Composable
-fun NuriWordmark(fontSize: androidx.compose.ui.unit.TextUnit = 24.sp) {
-    Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Nuri", style = GoldTextStyle, fontSize = fontSize)
-            Spacer(Modifier.width(6.dp))
-            Text(
-                "TV",
-                color = NuriColors.TextPrimary,
-                fontSize = fontSize,
-                fontWeight = FontWeight.Light,
-                letterSpacing = 2.sp
+fun NuriWordmark(fontSize: androidx.compose.ui.unit.TextUnit = 22.sp) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Nuri", style = GoldTextStyle, fontSize = fontSize, maxLines = 1)
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    "TV",
+                    color = NuriColors.TextPrimary,
+                    fontSize = fontSize,
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.Light,
+                    letterSpacing = 3.sp,
+                    maxLines = 1
+                )
+            }
+            Spacer(Modifier.height(5.dp))
+            Box(
+                modifier = Modifier
+                    .size(width = 34.dp, height = 2.dp)
+                    .clip(RoundedCornerShape(1.dp))
+                    .background(NuriColors.GoldGradient)
             )
         }
-        Spacer(Modifier.height(5.dp))
-        Box(
-            modifier = Modifier
-                .size(width = 34.dp, height = 2.dp)
-                .clip(RoundedCornerShape(1.dp))
-                .background(NuriColors.GoldGradient)
-        )
     }
 }

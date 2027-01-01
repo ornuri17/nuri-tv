@@ -1,6 +1,6 @@
 {
-  "versionCode": 2,
-  "versionName": "1.1.0",
+  "versionCode": 3,
+  "versionName": "1.2.0",
   "apkUrl": "https://github.com/ornuri17/nuri-tv/releases/download/latest/nuri-tv-debug.apk",
-  "notes": "Delicate premium redesign, EPG on Home and in player, reachable player controls, browse while watching, VOD fix, in-app updates."
+  "notes": "אייקון חדש ופשוט, לוגו Nuri TV בכיוון נכון בעברית, עיצוב פרימיום מעודן יותר. New simple icon, correct wordmark direction in Hebrew, refined premium polish."
 }

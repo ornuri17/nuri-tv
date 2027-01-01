@@ -358,7 +358,7 @@ private fun SideNav(
             .padding(horizontal = 14.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        NuriWordmark(fontSize = 23.sp)
+        NuriWordmark(fontSize = 21.sp)
         Spacer(Modifier.height(10.dp))
         val items = listOf(
             Screen.Home to strings.home,
@@ -431,7 +431,7 @@ private fun ChannelCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     channel.name,
-                    color = NuriColors.TextPrimary, fontSize = 15.sp,
+                    color = NuriColors.TextPrimary, fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold, maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -558,7 +558,7 @@ private fun HomeScreen(
             }
             if (channels.isEmpty() && !syncing) {
                 Text(
-                    strings.emptyLibrary, color = NuriColors.TextSecondary, fontSize = 15.sp,
+                    strings.emptyLibrary, color = NuriColors.TextSecondary, fontSize = 14.sp,
                     modifier = Modifier.padding(top = 12.dp)
                 )
             }
@@ -645,7 +645,7 @@ private fun HomeScreen(
                                     Spacer(Modifier.height(8.dp))
                                 }
                                 Text(
-                                    item.title, color = NuriColors.TextPrimary, fontSize = 14.sp,
+                                    item.title, color = NuriColors.TextPrimary, fontSize = 13.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 2, overflow = TextOverflow.Ellipsis
                                 )
@@ -722,14 +722,14 @@ private fun HeroCard(
                     Spacer(Modifier.height(7.dp))
                     Text(
                         nowTitle.ifBlank { channel.name },
-                        color = NuriColors.TextPrimary, fontSize = 24.sp,
+                        color = NuriColors.TextPrimary, fontSize = 22.sp,
                         fontWeight = FontWeight.Black, letterSpacing = (-0.4).sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         listOf(channel.name, channel.categoryName)
                             .filter { it.isNotBlank() }.joinToString("  ·  "),
-                        color = Color(0xFFE8E0C8), fontSize = 14.sp,
+                        color = Color(0xFFE8E0C8), fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
@@ -754,7 +754,7 @@ private fun HeroCard(
                     } else if (nextTitle.isNotBlank()) {
                         Spacer(Modifier.height(8.dp))
                         Text("${strings.next}: $nextTitle", color = NuriColors.TextSecondary,
-                            fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Spacer(Modifier.width(18.dp))
@@ -765,7 +765,7 @@ private fun HeroCard(
                         .background(NuriColors.GoldGradient),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("▶", color = Color(0xFF141200), fontSize = 19.sp, fontWeight = FontWeight.Black)
+                    Text("▶", color = Color(0xFF141200), fontSize = 18.sp, fontWeight = FontWeight.Black)
                 }
             }
         }
@@ -880,7 +880,7 @@ private fun GuideScreen(
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     Column(modifier = Modifier.fillMaxSize().padding(NuriDimens.ScreenPadding)) {
         ScreenTitle(channel.name)
-        Text(strings.guide, color = NuriColors.TextSecondary, fontSize = 15.sp,
+        Text(strings.guide, color = NuriColors.TextSecondary, fontSize = 14.sp,
             modifier = Modifier.padding(top = 10.dp))
         TvButton("▶ ${strings.play}", modifier = Modifier.padding(vertical = 14.dp)) { play() }
         if (loading) {
@@ -890,7 +890,7 @@ private fun GuideScreen(
             Spacer(Modifier.height(12.dp))
             SkeletonRow(cards = 1, cardHeight = 72.dp)
         } else if (programs.isEmpty()) {
-            Text(strings.noResults, color = NuriColors.TextSecondary, fontSize = 15.sp)
+            Text(strings.noResults, color = NuriColors.TextSecondary, fontSize = 14.sp)
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(programs, key = { it.startMs }) { p ->
@@ -906,7 +906,7 @@ private fun GuideScreen(
                         Column {
                             Text(
                                 (if (isNow) "● " else "") + p.title,
-                                color = NuriColors.TextPrimary, fontSize = 15.sp,
+                                color = NuriColors.TextPrimary, fontSize = 14.sp,
                                 fontWeight = if (isNow) FontWeight.Bold else FontWeight.Normal
                             )
                             if (p.description.isNotBlank()) {
@@ -957,7 +957,7 @@ private fun VodScreen(
             onToggleShowAll = { selectedCat = null },
             vodAll = true)
         if (items.isEmpty()) {
-            Text(strings.emptyLibrary, color = NuriColors.TextSecondary, fontSize = 15.sp)
+            Text(strings.emptyLibrary, color = NuriColors.TextSecondary, fontSize = 14.sp)
         }
         LazyVerticalGrid(
             columns = GridCells.Adaptive(152.dp),
@@ -975,12 +975,12 @@ private fun VodScreen(
                                 contentScale = ContentScale.Crop)
                             Spacer(Modifier.height(10.dp))
                         }
-                        Text(item.name, color = NuriColors.TextPrimary, fontSize = 14.sp,
+                        Text(item.name, color = NuriColors.TextPrimary, fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (item.rating.isNotBlank()) {
                             Spacer(Modifier.height(4.dp))
-                            Text("★ ${item.rating}", color = NuriColors.Yellow, fontSize = 14.sp,
+                            Text("★ ${item.rating}", color = NuriColors.Yellow, fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Bold)
                         }
                     }
@@ -1002,7 +1002,7 @@ private fun SeriesDetailScreen(
     }
     Column(modifier = Modifier.fillMaxSize().padding(NuriDimens.ScreenPadding)) {
         ScreenTitle(item.name)
-        Text(strings.episodes, color = NuriColors.TextSecondary, fontSize = 15.sp,
+        Text(strings.episodes, color = NuriColors.TextSecondary, fontSize = 14.sp,
             modifier = Modifier.padding(top = 10.dp))
         Spacer(Modifier.height(14.dp))
         if (loading) {
@@ -1013,14 +1013,14 @@ private fun SeriesDetailScreen(
             SkeletonRow(cards = 1, cardHeight = 64.dp)
         }
         else if (episodes.isEmpty()) {
-            Text(strings.noResults, color = NuriColors.TextSecondary, fontSize = 15.sp)
+            Text(strings.noResults, color = NuriColors.TextSecondary, fontSize = 14.sp)
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(episodes, key = { it.id }) { ep ->
                 TvCard(modifier = Modifier.fillMaxWidth(), onClick = { playEpisode(ep) }) {
                     Text(
                         "${strings.season} ${ep.season} · E${ep.episode} · ${ep.title}",
-                        color = NuriColors.TextPrimary, fontSize = 15.sp
+                        color = NuriColors.TextPrimary, fontSize = 14.sp
                     )
                 }
             }
@@ -1040,7 +1040,7 @@ private fun FavoritesScreen(vm: AppViewModel, strings: Strings, play: (Channel) 
         ScreenTitle("★ ${strings.favoritesTitle}")
         Spacer(Modifier.height(8.dp))
         if (favChannels.isEmpty()) {
-            Text(strings.noFavorites, color = NuriColors.TextSecondary, fontSize = 15.sp)
+            Text(strings.noFavorites, color = NuriColors.TextSecondary, fontSize = 14.sp)
         }
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1108,7 +1108,7 @@ private fun SearchScreen(
             modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp)
         )
         if (q.isNotEmpty() && channelResults.isEmpty() && vodResults.isEmpty()) {
-            Text(strings.noResults, color = NuriColors.TextSecondary, fontSize = 15.sp)
+            Text(strings.noResults, color = NuriColors.TextSecondary, fontSize = 14.sp)
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(channelResults, key = { it.id }) { ch ->
@@ -1129,7 +1129,7 @@ private fun SearchScreen(
                     onClick = { if (item.isSeries) openSeries(item) else playMovie(item) }) {
                     Text(
                         "${if (item.isSeries) strings.series else strings.movies} · ${item.name}",
-                        color = NuriColors.TextPrimary, fontSize = 15.sp
+                        color = NuriColors.TextPrimary, fontSize = 14.sp
                     )
                 }
             }
@@ -1168,7 +1168,7 @@ private fun MultiPickScreen(vm: AppViewModel, strings: Strings, start: (List<Cha
         Column(modifier = Modifier.fillMaxSize().padding(NuriDimens.ScreenPadding)) {
             ScreenTitle(strings.multiView)
             Text(
-                strings.multiPick, color = NuriColors.Yellow, fontSize = 17.sp,
+                strings.multiPick, color = NuriColors.Yellow, fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 9.dp)
             )
             Text(strings.multiHint, color = NuriColors.TextSecondary, fontSize = 13.sp)
@@ -1212,7 +1212,7 @@ private fun MultiPickScreen(vm: AppViewModel, strings: Strings, start: (List<Cha
             Text(
                 if (canStart) "${selected.size} ✓" else strings.pickMore,
                 color = if (canStart) NuriColors.Yellow else NuriColors.TextSecondary,
-                fontSize = 14.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f)
             )
@@ -1267,7 +1267,7 @@ private fun SettingsScreen(vm: AppViewModel, strings: Strings, onDisconnected: (
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(color = NuriColors.Yellow, modifier = Modifier.size(24.dp))
                 Spacer(Modifier.width(12.dp))
-                Text(strings.refreshing, color = NuriColors.TextPrimary, fontSize = 14.sp)
+                Text(strings.refreshing, color = NuriColors.TextPrimary, fontSize = 13.5.sp)
             }
         } else {
             TvButton(strings.refreshContent) {
@@ -1276,29 +1276,29 @@ private fun SettingsScreen(vm: AppViewModel, strings: Strings, onDisconnected: (
             }
         }
         message?.let {
-            Text(it, color = NuriColors.Yellow, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
+            Text(it, color = NuriColors.Yellow, fontSize = 13.5.sp, modifier = Modifier.padding(top = 10.dp))
         }
         syncError?.let {
-            Text(it, color = NuriColors.Error, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+            Text(it, color = NuriColors.Error, fontSize = 13.5.sp, modifier = Modifier.padding(top = 6.dp))
         }
 
         SectionTitle(strings.updateTitle)
         Text(
             "${strings.currentVersion}: ${vm.updates.currentVersionName} " +
                 "(${vm.updates.currentVersionCode})",
-            color = NuriColors.TextSecondary, fontSize = 14.sp
+            color = NuriColors.TextSecondary, fontSize = 13.5.sp
         )
         Spacer(Modifier.height(10.dp))
         when (val st = updateState) {
             is UpdateState.Checking -> Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(color = NuriColors.Yellow, modifier = Modifier.size(19.dp))
                 Spacer(Modifier.width(10.dp))
-                Text(strings.loading, color = NuriColors.TextPrimary, fontSize = 14.sp)
+                Text(strings.loading, color = NuriColors.TextPrimary, fontSize = 13.5.sp)
             }
             is UpdateState.Available -> {
                 Text(
                     "${strings.updateAvailable}: ${st.info.versionName} (${st.info.versionCode})",
-                    color = NuriColors.Yellow, fontSize = 15.sp,
+                    color = NuriColors.Yellow, fontSize = 14.sp,
                     fontWeight = FontWeight.Bold
                 )
                 if (st.info.notes.isNotBlank()) {
@@ -1310,24 +1310,24 @@ private fun SettingsScreen(vm: AppViewModel, strings: Strings, onDisconnected: (
             is UpdateState.Downloading -> {
                 Text(
                     "${strings.downloading} ${st.percent}%",
-                    color = NuriColors.Yellow, fontSize = 15.sp,
+                    color = NuriColors.Yellow, fontSize = 14.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(8.dp))
                 NuriProgressBar(st.percent / 100f, modifier = Modifier.width(360.dp), height = 5.dp)
             }
             is UpdateState.NeedsInstallPermission -> {
-                Text(strings.allowInstall, color = NuriColors.Yellow, fontSize = 14.sp)
+                Text(strings.allowInstall, color = NuriColors.Yellow, fontSize = 13.5.sp)
                 Spacer(Modifier.height(9.dp))
                 TvButton(strings.downloadInstall, selected = true) { vm.downloadUpdate() }
             }
             is UpdateState.UpToDate -> {
-                Text(strings.upToDate, color = NuriColors.TextSecondary, fontSize = 14.sp)
+                Text(strings.upToDate, color = NuriColors.TextSecondary, fontSize = 13.5.sp)
                 Spacer(Modifier.height(9.dp))
                 TvButton(strings.checkUpdates) { vm.checkForUpdates() }
             }
             is UpdateState.Failed -> {
-                Text(strings.updateFailed, color = NuriColors.Error, fontSize = 14.sp)
+                Text(strings.updateFailed, color = NuriColors.Error, fontSize = 13.5.sp)
                 Spacer(Modifier.height(9.dp))
                 TvButton(strings.checkUpdates) { vm.checkForUpdates() }
             }
@@ -1347,7 +1347,7 @@ private fun SettingsScreen(vm: AppViewModel, strings: Strings, onDisconnected: (
             onDisconnected()
         }
         Spacer(Modifier.height(18.dp))
-        NuriWordmark(fontSize = 17.sp)
+        NuriWordmark(fontSize = 16.sp)
     }
 }
 
@@ -1374,9 +1374,9 @@ private fun SetupScreen(vm: AppViewModel, strings: Strings, onConnected: () -> U
         modifier = Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 28.dp)
             .verticalScroll(rememberScrollState())
     ) {
-        NuriWordmark(fontSize = 34.sp)
+        NuriWordmark(fontSize = 30.sp)
         Spacer(Modifier.height(10.dp))
-        Text(strings.setupTitle, color = NuriColors.TextPrimary, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        Text(strings.setupTitle, color = NuriColors.TextPrimary, fontSize = 21.sp, fontWeight = FontWeight.Bold)
         Text(strings.credentialsNote, color = NuriColors.TextSecondary, fontSize = 13.sp,
             modifier = Modifier.padding(top = 6.dp))
 
@@ -1409,7 +1409,7 @@ private fun SetupScreen(vm: AppViewModel, strings: Strings, onConnected: () -> U
             ) {
                 CircularProgressIndicator(color = NuriColors.Yellow)
                 Spacer(Modifier.width(14.dp))
-                Text(strings.connecting, color = NuriColors.TextPrimary, fontSize = 15.sp)
+                Text(strings.connecting, color = NuriColors.TextPrimary, fontSize = 14.sp)
             }
         } else {
             Row(
@@ -1440,7 +1440,7 @@ private fun SetupScreen(vm: AppViewModel, strings: Strings, onConnected: () -> U
             }
         }
         if (failed) {
-            Text(strings.connectionFailed, color = NuriColors.Error, fontSize = 15.sp)
+            Text(strings.connectionFailed, color = NuriColors.Error, fontSize = 14.sp)
         }
     }
 }

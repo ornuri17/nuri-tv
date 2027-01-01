@@ -335,9 +335,9 @@ fun PlayerScreen(
                     .padding(horizontal = 28.dp, vertical = 22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(strings.playbackError, color = NuriColors.Error, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text(strings.playbackError, color = NuriColors.Error, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
-                Text(strings.streamBlocked, color = NuriColors.TextPrimary, fontSize = 15.sp)
+                Text(strings.streamBlocked, color = NuriColors.TextPrimary, fontSize = 14.sp)
                 Text(controller.error ?: "", color = NuriColors.TextSecondary, fontSize = 12.sp)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -399,7 +399,7 @@ fun PlayerScreen(
                 Text(
                     current.title,
                     color = NuriColors.TextPrimary,
-                    fontSize = 25.sp,
+                    fontSize = 23.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.3).sp,
                     maxLines = 1,
@@ -412,7 +412,7 @@ fun PlayerScreen(
                             "${strings.now}: ${nowProgram.title}" +
                                 (nextProgram?.let { "   ·   ${strings.next}: ${it.title}" } ?: ""),
                             color = NuriColors.Yellow,
-                            fontSize = 15.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -550,13 +550,13 @@ private fun GuidePanel(
             .border(1.dp, NuriColors.BorderSoft)
             .padding(horizontal = 22.dp, vertical = 20.dp)
     ) {
-        Text(channel.name, color = NuriColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Text(strings.guide, color = NuriColors.Yellow, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(channel.name, color = NuriColors.TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+        Text(strings.guide, color = NuriColors.Yellow, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(12.dp))
         if (loading) {
-            Text(strings.loading, color = NuriColors.TextSecondary, fontSize = 14.sp)
+            Text(strings.loading, color = NuriColors.TextSecondary, fontSize = 13.5.sp)
         } else if (programs.isEmpty()) {
-            Text(strings.noEpg, color = NuriColors.TextSecondary, fontSize = 14.sp)
+            Text(strings.noEpg, color = NuriColors.TextSecondary, fontSize = 13.5.sp)
         }
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(7.dp),
@@ -580,7 +580,7 @@ private fun GuidePanel(
                     Text(
                         (if (isNow) "● " else "") + p.title,
                         color = NuriColors.TextPrimary,
-                        fontSize = 15.sp,
+                        fontSize = 14.sp,
                         fontWeight = if (isNow) FontWeight.Bold else FontWeight.Normal,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -673,10 +673,10 @@ private fun TrackPicker(
             )
             .padding(horizontal = 36.dp, vertical = 28.dp)
     ) {
-        Text(strings.audio, color = NuriColors.TextPrimary, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+        Text(strings.audio, color = NuriColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         val audioGroups = tracks?.groups?.filter { it.type == C.TRACK_TYPE_AUDIO } ?: emptyList()
         if (audioGroups.isEmpty()) {
-            Text("-", color = NuriColors.TextSecondary, fontSize = 14.sp)
+            Text("-", color = NuriColors.TextSecondary, fontSize = 13.5.sp)
         }
         audioGroups.forEach { group ->
             for (i in 0 until group.length) {
@@ -694,7 +694,7 @@ private fun TrackPicker(
         Text(
             strings.subtitles,
             color = NuriColors.TextPrimary,
-            fontSize = 21.sp,
+            fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(top = 20.dp)
         )
