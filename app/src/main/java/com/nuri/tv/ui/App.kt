@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
@@ -79,6 +80,12 @@ import com.nuri.tv.player.MultiViewScreen
 import com.nuri.tv.player.PlayRequest
 import com.nuri.tv.player.PlaybackController
 import com.nuri.tv.player.PlayerScreen
+import android.app.Activity
+import android.app.UiModeManager
+import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -111,6 +118,7 @@ fun NuriTvApp(vm: AppViewModel = viewModel()) {
     val showAll by vm.showAllCategories.collectAsState()
     val updateState by vm.updates.state.collectAsState()
 
+    val isPhone = remember(context) { !isTelevision(context) }
     var screen by remember {
         mutableStateOf<Screen>(if (vm.settings.isConfigured) Screen.Home else Screen.Setup)
     }
@@ -124,6 +132,22 @@ fun NuriTvApp(vm: AppViewModel = viewModel()) {
     }
     LaunchedEffect(Unit) {
         if (vm.settings.isConfigured) vm.checkForUpdates()
+    }
+    // TV always landscape; phone browses portrait, plays landscape.
+    LaunchedEffect(isPhone, fullscreen, screen) {
+        val activity = context as? Activity ?: return@LaunchedEffect
+        activity.requestedOrientation = when {
+            !isPhone -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            fullscreen || screen is Screen.Multi ->
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+    // Arm picture-in-picture while a stream plays fullscreen on a phone.
+    DisposableEffect(isPhone, fullscreen, controller.current?.streamUrl) {
+        com.nuri.tv.MainActivity.pictureInPictureArmed =
+            isPhone && fullscreen && controller.current != null
+        onDispose { com.nuri.tv.MainActivity.pictureInPictureArmed = false }
     }
     // Save VOD progress periodically, whichever window is showing.
     LaunchedEffect(controller.current?.streamUrl) {
@@ -164,7 +188,7 @@ fun NuriTvApp(vm: AppViewModel = viewModel()) {
     val updateAvailable = updateState is UpdateState.Available ||
         updateState is UpdateState.NeedsInstallPermission
 
-    CompositionLocalProvider(LocalLayoutDirection provides direction) {
+    CompositionLocalProvider(LocalLayoutDirection provides direction, LocalIsPhone provides isPhone) {
         Box(modifier = Modifier.fillMaxSize().background(NuriColors.ScreenGradient)) {
             Box(modifier = Modifier.fillMaxSize().background(NuriColors.GoldGlow))
             when {
@@ -192,6 +216,29 @@ fun NuriTvApp(vm: AppViewModel = viewModel()) {
                 }
                 screen is Screen.Setup -> SetupScreen(vm, strings) { screen = Screen.Home }
                 else -> {
+                    if (isPhone) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            PhoneTopBar(strings, updateAvailable) { screen = Screen.Settings }
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                MainScreenContent(
+                                    screen = screen, vm = vm, strings = strings,
+                                    updateAvailable = updateAvailable,
+                                    goSettings = { screen = Screen.Settings },
+                                    navigate = { screen = it },
+                                    playChannel = { playRequest(it.toPlayRequest()) },
+                                    playRequest = { playRequest(it) },
+                                    stopPlayback = { stopPlayback() }
+                                )
+                            }
+                            BottomNav(
+                                strings = strings,
+                                current = screen,
+                                updateAvailable = updateAvailable,
+                                nowPlayingTitle = controller.current?.title,
+                                onNowPlaying = { fullscreen = true }
+                            ) { screen = it }
+                        }
+                    } else {
                     Row(modifier = Modifier.fillMaxSize()) {
                         SideNav(
                             strings = strings,
@@ -283,12 +330,13 @@ fun NuriTvApp(vm: AppViewModel = viewModel()) {
                             }
                         }
                     }
+                    }
                     // Browse while watching: stream keeps playing in the corner.
                     if (controller.current != null) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .padding(18.dp)
+                                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = if (isPhone) 76.dp else 18.dp)
                         ) {
                             MiniPlayer(
                                 controller = controller,
@@ -333,6 +381,161 @@ private fun EpgProgram?.progress(): Float? {
     val done = System.currentTimeMillis() - p.startMs
     if (done < 0 || done > span) return null
     return done.toFloat() / span.toFloat()
+}
+
+
+/** TV detection: leanback feature or television UI mode. Everything else is touch. */
+private fun isTelevision(context: Context): Boolean {
+    val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+    return uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+}
+
+/** Phone top bar: wordmark plus update shortcut. */
+@Composable
+private fun PhoneTopBar(strings: Strings, updateAvailable: Boolean, goSettings: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(Color(0xFF161410), Color(0xFF0B0B0C))))
+            .border(width = 1.dp, color = NuriColors.BorderSoft)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        NuriWordmark(fontSize = 19.sp)
+        Spacer(Modifier.weight(1f))
+        if (updateAvailable) {
+            TvButton("● ${strings.updateAvailable}") { goSettings() }
+        }
+    }
+}
+
+/** Phone bottom navigation: horizontally scrollable touch targets. */
+@Composable
+private fun BottomNav(
+    strings: Strings,
+    current: Screen,
+    updateAvailable: Boolean,
+    nowPlayingTitle: String?,
+    onNowPlaying: () -> Unit,
+    onSelect: (Screen) -> Unit
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(Color(0xFF14120E), Color(0xFF070708))))
+            .border(width = 1.dp, color = NuriColors.BorderSoft)
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
+        val items = listOf(
+            Screen.Home to strings.home,
+            Screen.Live to strings.live,
+            Screen.Movies to strings.movies,
+            Screen.Series to strings.series,
+            Screen.Favorites to "★ ${strings.favorites}",
+            Screen.Search to strings.search,
+            Screen.MultiPick to strings.multiView,
+            Screen.Settings to if (updateAvailable) "${strings.settings} ●" else strings.settings
+        )
+        items.forEach { (target, label) ->
+            TvButton(text = label, selected = current == target) { onSelect(target) }
+        }
+        if (nowPlayingTitle != null) {
+            TvButton(text = "▶ ${strings.nowPlaying}", selected = true) { onNowPlaying() }
+        }
+    }
+}
+
+/** Main screen switch, shared by the phone layout (TV keeps its inline copy). */
+@Composable
+private fun MainScreenContent(
+    screen: Screen,
+    vm: AppViewModel,
+    strings: Strings,
+    updateAvailable: Boolean,
+    goSettings: () -> Unit,
+    navigate: (Screen) -> Unit,
+    playChannel: (Channel) -> Unit,
+    playRequest: (PlayRequest) -> Unit,
+    stopPlayback: () -> Unit
+) {
+    key(screen) {
+        ScreenTransition {
+            when (val s = screen) {
+                Screen.Home -> HomeScreen(vm, strings,
+                    updateAvailable = updateAvailable,
+                    goSettings = goSettings,
+                    playChannel = playChannel,
+                    playContinue = { key, title, poster, url, pos ->
+                        playRequest(
+                            PlayRequest(
+                                title, url, isLive = false,
+                                resumePositionMs = pos,
+                                continueKey = key, poster = poster
+                            )
+                        )
+                    })
+                Screen.Live -> LiveScreen(vm, strings,
+                    play = playChannel,
+                    guide = { navigate(Screen.Guide(it)) })
+                Screen.Movies -> VodScreen(vm, strings, isSeries = false,
+                    playMovie = { item ->
+                        playRequest(
+                            PlayRequest(
+                                item.name, item.streamUrl, isLive = false,
+                                continueKey = item.id, poster = item.poster
+                            )
+                        )
+                    },
+                    openSeries = { navigate(Screen.SeriesDetail(it)) })
+                Screen.Series -> VodScreen(vm, strings, isSeries = true,
+                    playMovie = {},
+                    openSeries = { navigate(Screen.SeriesDetail(it)) })
+                Screen.Favorites -> FavoritesScreen(vm, strings) { playChannel(it) }
+                Screen.Search -> SearchScreen(vm, strings,
+                    playChannel = playChannel,
+                    playMovie = { item ->
+                        playRequest(
+                            PlayRequest(
+                                item.name, item.streamUrl, isLive = false,
+                                continueKey = item.id, poster = item.poster
+                            )
+                        )
+                    },
+                    openSeries = { navigate(Screen.SeriesDetail(it)) })
+                Screen.MultiPick -> MultiPickScreen(vm, strings) {
+                    stopPlayback()
+                    navigate(Screen.Multi(it))
+                }
+                Screen.Settings -> SettingsScreen(vm, strings,
+                    onDisconnected = {
+                        stopPlayback()
+                        navigate(Screen.Setup)
+                    })
+                is Screen.Guide -> {
+                    BackHandler { navigate(Screen.Live) }
+                    GuideScreen(vm, strings, s.channel) { playChannel(s.channel) }
+                }
+                is Screen.SeriesDetail -> {
+                    BackHandler { navigate(Screen.Series) }
+                    SeriesDetailScreen(vm, strings, s.item) { ep ->
+                        playRequest(
+                            PlayRequest(
+                                "${s.item.name} S${ep.season}E${ep.episode}",
+                                ep.streamUrl, isLive = false,
+                                continueKey = "ep-${ep.id}",
+                                poster = s.item.poster
+                            )
+                        )
+                    }
+                }
+                else -> {}
+            }
+        }
+    }
 }
 
 @Composable
@@ -1371,7 +1574,7 @@ private fun SetupScreen(vm: AppViewModel, strings: Strings, onConnected: () -> U
     )
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 28.dp)
+        modifier = Modifier.fillMaxSize().padding(horizontal = if (LocalIsPhone.current) 20.dp else 40.dp, vertical = 28.dp)
             .verticalScroll(rememberScrollState())
     ) {
         NuriWordmark(fontSize = 30.sp)

@@ -7,6 +7,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +27,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -65,6 +71,7 @@ import com.nuri.tv.data.EpgMatch
 import com.nuri.tv.data.EpgProgram
 import com.nuri.tv.data.QualityLogic
 import com.nuri.tv.ui.LiveBadge
+import com.nuri.tv.ui.LocalIsPhone
 import com.nuri.tv.ui.NuriColors
 import com.nuri.tv.ui.NuriProgressBar
 import com.nuri.tv.ui.Strings
@@ -272,6 +279,18 @@ fun PlayerScreen(
             .background(Color.Black)
             .focusRequester(rootFocus)
             .focusable()
+            .pointerInput(current.streamUrl) {
+                detectTapGestures(
+                    onTap = { showOverlay = !showOverlay; interactionTick++ },
+                    onDoubleTap = { offset ->
+                        if (!current.isLive) {
+                            if (offset.x > size.width / 2) controller.player.seekForward()
+                            else controller.player.seekBack()
+                        }
+                        showOverlay = true; interactionTick++
+                    }
+                )
+            }
             .onKeyEvent { ev ->
                 if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
                 // When a panel/OSD is open, arrows and OK belong to focus.
@@ -375,7 +394,7 @@ fun PlayerScreen(
                     .alpha(osdAlpha.value)
                     .offset { IntOffset(0, osdRise.value.toInt()) }
                     .background(NuriColors.ScrimGradient)
-                    .padding(horizontal = 32.dp, vertical = 22.dp)
+                    .padding(horizontal = if (LocalIsPhone.current) 16.dp else 32.dp, vertical = 18.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (current.isLive) {
@@ -432,10 +451,56 @@ fun PlayerScreen(
                         )
                     }
                 }
+                if (!current.isLive) {
+                    var positionMs by remember(current.streamUrl) {
+                        mutableStateOf(controller.player.currentPosition)
+                    }
+                    var scrubbing by remember(current.streamUrl) { mutableStateOf<Float?>(null) }
+                    LaunchedEffect(current.streamUrl) {
+                        while (true) {
+                            if (scrubbing == null) {
+                                positionMs = controller.player.currentPosition
+                            }
+                            delay(500)
+                        }
+                    }
+                    val durationMs = controller.player.duration.coerceAtLeast(1)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
+                    ) {
+                        Text(
+                            formatTime(positionMs),
+                            color = NuriColors.TextSecondary, fontSize = 12.sp
+                        )
+                        Slider(
+                            value = (scrubbing ?: (positionMs.toFloat() / durationMs))
+                                .coerceIn(0f, 1f),
+                            onValueChange = { scrubbing = it; interactionTick++ },
+                            onValueChangeFinished = {
+                                scrubbing?.let {
+                                    controller.player.seekTo((it * durationMs).toLong())
+                                }
+                                scrubbing = null
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = NuriColors.Yellow,
+                                activeTrackColor = NuriColors.Yellow,
+                                inactiveTrackColor = Color(0xFF3A382E)
+                            ),
+                            modifier = Modifier.weight(1f).padding(horizontal = 10.dp)
+                        )
+                        Text(
+                            formatTime(durationMs),
+                            color = NuriColors.TextSecondary, fontSize = 12.sp
+                        )
+                    }
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(9.dp),
                     modifier = Modifier
                         .padding(top = 14.dp)
+                        .horizontalScroll(rememberScrollState())
                         .onFocusChanged { if (it.hasFocus) interactionTick++ }
                 ) {
                     var firstButton = true
@@ -448,6 +513,14 @@ fun PlayerScreen(
                     if (controller.previous != null) {
                         TvButton("↩ ${strings.previousChannel}", modifier = firstModifier()) {
                             controller.playPrevious(); interactionTick++
+                        }
+                    }
+                    if (current.isLive) {
+                        TvButton("▲", modifier = firstModifier()) {
+                            controller.zap(channelList, 1); interactionTick++
+                        }
+                        TvButton("▼", modifier = firstModifier()) {
+                            controller.zap(channelList, -1); interactionTick++
                         }
                     }
                     if (channel != null) {
@@ -545,7 +618,7 @@ private fun GuidePanel(
     Column(
         modifier = Modifier
             .fillMaxHeight()
-            .fillMaxWidth(0.42f)
+            .fillMaxWidth(if (LocalIsPhone.current) 0.88f else 0.42f)
             .background(Color(0xF20B0B0C))
             .border(1.dp, NuriColors.BorderSoft)
             .padding(horizontal = 22.dp, vertical = 20.dp)
@@ -604,7 +677,7 @@ fun MiniPlayer(
     val current = controller.current ?: return
     Column(
         modifier = Modifier
-            .width(292.dp)
+            .width(if (LocalIsPhone.current) 224.dp else 292.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(Color(0xF2141416))
             .border(1.dp, NuriColors.YellowDim, RoundedCornerShape(14.dp))
@@ -715,4 +788,12 @@ private fun TrackPicker(
         }
         TvButton(strings.close, modifier = firstModifier().padding(top = 20.dp)) { onClose() }
     }
+}
+
+private fun formatTime(ms: Long): String {
+    val totalSeconds = (ms / 1000).coerceAtLeast(0)
+    val h = totalSeconds / 3600
+    val m = (totalSeconds % 3600) / 60
+    val sec = totalSeconds % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
 }
