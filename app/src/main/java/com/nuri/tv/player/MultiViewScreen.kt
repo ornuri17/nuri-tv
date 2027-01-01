@@ -1,5 +1,9 @@
 package com.nuri.tv.player
 
+import androidx.compose.animation.core.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,7 +13,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -21,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -33,6 +44,7 @@ import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
 import com.nuri.tv.data.Channel
 import com.nuri.tv.ui.NuriColors
+import com.nuri.tv.ui.NuriMotion
 import com.nuri.tv.ui.Strings
 
 /**
@@ -50,7 +62,7 @@ fun MultiViewScreen(
     var focusedIndex by remember { mutableStateOf(0) }
 
     if (panes.size <= 2) {
-        Row(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        Row(modifier = Modifier.fillMaxSize().background(Color.Black).padding(10.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
             panes.forEachIndexed { index, channel ->
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     MultiPane(
@@ -64,9 +76,9 @@ fun MultiViewScreen(
             }
         }
     } else {
-        Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        Column(modifier = Modifier.fillMaxSize().background(Color.Black).padding(10.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
             for (row in 0 until 2) {
-                Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
                     for (col in 0 until 2) {
                         val index = row * 2 + col
                         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -121,13 +133,26 @@ private fun MultiPane(
         onDispose { player.release() }
     }
 
+    val frameWidth by animateDpAsState(
+        targetValue = if (focused) 5.dp else 1.dp,
+        animationSpec = spring(stiffness = 420f),
+        label = "paneFrameWidth"
+    )
+    val frameColor by animateColorAsState(
+        targetValue = if (focused) NuriColors.Yellow else Color(0xFF2B2B2E),
+        animationSpec = tween(200),
+        label = "paneFrameColor"
+    )
+    val labelBg by animateColorAsState(
+        targetValue = if (focused) NuriColors.Yellow else Color(0xB3000000),
+        animationSpec = tween(200),
+        label = "paneLabelBg"
+    )
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .border(
-                width = if (focused) 4.dp else 1.dp,
-                color = if (focused) NuriColors.Yellow else Color(0xFF333333)
-            )
+            .clip(RoundedCornerShape(16.dp))
+            .border(width = frameWidth, color = frameColor, shape = RoundedCornerShape(16.dp))
             .onFocusChanged { if (it.isFocused) onFocused() }
             .clickable { onFocused() }
     ) {
@@ -141,19 +166,47 @@ private fun MultiPane(
             },
             modifier = Modifier.fillMaxSize()
         )
-        Text(
-            text = (if (focused) "🔊 " else "") + channel.name,
-            color = if (focused) NuriColors.Yellow else Color.White,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
+        // Audio state pill, top corner: gold when this pane has sound.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(14.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (focused) NuriColors.GoldGradient else androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0x99000000), Color(0x99000000))))
+                .padding(horizontal = 13.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = if (focused) "🔊 ${strings.audio}" else "🔇",
+                color = if (focused) Color(0xFF141200) else Color(0xFFBBBBBB),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        // Channel name tag, bottom corner.
+        Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .background(Color(0xAA000000))
-                .padding(horizontal = 10.dp, vertical = 6.dp)
-        )
+                .padding(14.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(labelBg)
+                .padding(horizontal = 14.dp, vertical = 7.dp)
+        ) {
+            Text(
+                text = channel.name,
+                color = if (focused) Color(0xFF141200) else Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
         if (error != null) {
             Column(
-                modifier = Modifier.align(Alignment.Center).padding(16.dp),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xE6141416))
+                    .border(1.dp, NuriColors.Border, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 24.dp, vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(strings.playbackError, color = NuriColors.Error, fontSize = 18.sp, fontWeight = FontWeight.Bold)

@@ -1,13 +1,23 @@
 package com.nuri.tv.player
 
 import android.view.KeyEvent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,7 +31,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
@@ -40,6 +54,8 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.nuri.tv.data.Channel
+import com.nuri.tv.ui.LiveBadge
+import com.nuri.tv.ui.NuriProgressBar
 import com.nuri.tv.ui.NuriColors
 import com.nuri.tv.ui.Strings
 import com.nuri.tv.ui.TvButton
@@ -78,6 +94,7 @@ fun PlayerScreen(
     bufferSeconds: Int,
     strings: Strings,
     nowPlaying: String = "",
+    epgProgress: Float? = null,
     onChannelChanged: (Channel) -> Unit,
     onProgress: (positionMs: Long, durationMs: Long) -> Unit,
     onBack: () -> Unit
@@ -201,7 +218,12 @@ fun PlayerScreen(
 
         if (error != null) {
             Column(
-                modifier = Modifier.align(Alignment.Center).padding(32.dp),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xE6141416))
+                    .border(1.dp, NuriColors.Border, RoundedCornerShape(22.dp))
+                    .padding(horizontal = 40.dp, vertical = 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(strings.playbackError, color = NuriColors.Error, fontSize = 24.sp, fontWeight = FontWeight.Bold)
@@ -215,20 +237,51 @@ fun PlayerScreen(
         }
 
         if (showOverlay && error == null) {
+            val osdAlpha = remember(current.streamUrl) { Animatable(0f) }
+            val osdRise = remember(current.streamUrl) { Animatable(26f) }
+            LaunchedEffect(current.streamUrl) {
+                osdAlpha.animateTo(1f, tween(280))
+            }
+            LaunchedEffect(current.streamUrl) {
+                osdRise.animateTo(0f, tween(340))
+            }
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(28.dp)
-                    .background(Color(0xCC000000))
-                    .padding(18.dp)
+                    .fillMaxWidth()
+                    .alpha(osdAlpha.value)
+                    .offset { IntOffset(0, osdRise.value.toInt()) }
+                    .background(NuriColors.ScrimGradient)
+                    .padding(horizontal = 40.dp, vertical = 30.dp)
             ) {
-                Text(current.title, color = NuriColors.Yellow, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                if (current.isLive) {
+                    LiveBadge()
+                    Spacer(Modifier.height(12.dp))
+                }
+                Text(
+                    current.title, color = NuriColors.TextPrimary, fontSize = 34.sp,
+                    fontWeight = FontWeight.Black, letterSpacing = (-0.4).sp
+                )
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.14f)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(NuriColors.GoldGradient)
+                )
                 if (nowPlaying.isNotBlank() && current.isLive) {
-                    Text(nowPlaying, color = NuriColors.TextPrimary, fontSize = 18.sp)
+                    Spacer(Modifier.height(10.dp))
+                    Text(nowPlaying, color = NuriColors.Yellow, fontSize = 19.sp,
+                        fontWeight = FontWeight.SemiBold)
+                }
+                if (epgProgress != null && current.isLive) {
+                    Spacer(Modifier.height(12.dp))
+                    NuriProgressBar(epgProgress, height = 6.dp)
                 }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(top = 14.dp)
+                    modifier = Modifier.padding(top = 18.dp)
                 ) {
                     if (previous != null) {
                         TvButton("↩ ${strings.previousChannel}") {
@@ -284,10 +337,14 @@ private fun TrackPicker(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xE6000000))
-            .padding(40.dp)
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xF2161410), Color(0xF2070708))
+                )
+            )
+            .padding(horizontal = 48.dp, vertical = 40.dp)
     ) {
-        Text(strings.audio, color = NuriColors.Yellow, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text(strings.audio, color = NuriColors.TextPrimary, fontSize = 27.sp, fontWeight = FontWeight.Black)
         val audioGroups = tracks?.groups?.filter { it.type == C.TRACK_TYPE_AUDIO } ?: emptyList()
         if (audioGroups.isEmpty()) {
             Text("-", color = NuriColors.TextSecondary, fontSize = 17.sp)
@@ -306,8 +363,8 @@ private fun TrackPicker(
             }
         }
         Text(
-            strings.subtitles, color = NuriColors.Yellow, fontSize = 24.sp,
-            fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 24.dp)
+            strings.subtitles, color = NuriColors.TextPrimary, fontSize = 27.sp,
+            fontWeight = FontWeight.Black, modifier = Modifier.padding(top = 28.dp)
         )
         TvButton(strings.off, modifier = Modifier.padding(top = 8.dp)) { onSelectSubtitle(null, 0) }
         val textGroups = tracks?.groups?.filter { it.type == C.TRACK_TYPE_TEXT } ?: emptyList()

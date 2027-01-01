@@ -1,5 +1,15 @@
 package com.nuri.tv.ui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateColorAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -7,7 +17,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -15,26 +34,102 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/**
+ * Nuri TV design system.
+ * Beitar black-yellow identity, layered dark surfaces, gold gradient accents.
+ * 10-foot UI: focus is a thick gold ring + spring scale-up, readable from the sofa.
+ * Motion is lightweight (scale/alpha/color only, no blur or heavy shadows)
+ * so low-powered TV hardware stays fast and zapping never waits on animation.
+ */
 object NuriColors {
-    val Background = Color(0xFF0A0A0A)
-    val Surface = Color(0xFF161616)
-    val SurfaceFocused = Color(0xFF242424)
+    val Background = Color(0xFF070708)
+    val BackgroundDeep = Color(0xFF050506)
+    val Surface = Color(0xFF151517)
+    val SurfaceRaised = Color(0xFF1C1C1F)
+    val SurfaceFocused = Color(0xFF26241C)
+    val SurfaceSelected = Color(0xFF332B08)
+    val Border = Color(0xFF2B2B2E)
+    val BorderSoft = Color(0xFF212124)
     val Yellow = Color(0xFFFFD400)
+    val Gold = Color(0xFFFFB800)
+    val GoldDeep = Color(0xFFB8860B)
     val YellowDim = Color(0xFFB89A00)
-    val TextPrimary = Color(0xFFF5F5F5)
-    val TextSecondary = Color(0xFFB8B8B8)
+    val TextPrimary = Color(0xFFF7F5EE)
+    val TextSecondary = Color(0xFFB9B6AC)
+    val TextMuted = Color(0xFF8A877E)
     val Error = Color(0xFFFF6B6B)
+    val LiveRed = Color(0xFFFF3B30)
+
+    /** Signature gold gradient for accents, badges and progress. */
+    val GoldGradient = Brush.linearGradient(
+        colors = listOf(Color(0xFFFFE14D), Yellow, Gold)
+    )
+
+    /** Subtle vertical wash behind every screen: warm charcoal into black. */
+    val ScreenGradient = Brush.verticalGradient(
+        colors = listOf(Color(0xFF121110), Background, BackgroundDeep)
+    )
+
+    /** Hero backdrop: deep black with a warm gold glow from the top corner. */
+    val HeroGradient = Brush.linearGradient(
+        colors = listOf(Color(0xFF3A3008), Color(0xFF1A180E), Color(0xFF0B0B0C)),
+        start = Offset(0f, 0f),
+        end = Offset(900f, 500f)
+    )
+
+    /** Subtle radial gold glow from the top corner, layered over the screen wash. */
+    val GoldGlow = Brush.radialGradient(
+        colors = listOf(Color(0x2EFFD400), Color(0x12FFB800), Color.Transparent),
+        center = Offset(1650f, -120f),
+        radius = 1050f
+    )
+
+    /** Bottom scrim for player OSD and poster overlays. */
+    val ScrimGradient = Brush.verticalGradient(
+        colors = listOf(Color.Transparent, Color(0xB3000000), Color(0xF2000000))
+    )
 }
 
-/** Focusable TV card with Beitar yellow focus ring. */
+object NuriDimens {
+    val ScreenPadding = 28.dp
+    val CardRadius = 18.dp
+    val ButtonRadius = 14.dp
+    val PillRadius = 999.dp
+    val FocusBorder = 3.dp
+    val CardSpacing = 16.dp
+    val SectionSpacing = 26.dp
+}
+
+object NuriMotion {
+    /** Focus scale: snappy spring, slight overshoot, settles fast. */
+    val FocusSpring = spring<Float>(
+        dampingRatio = Spring.DampingRatioMediumBouncy,
+        stiffness = Spring.StiffnessMediumLow
+    )
+    val ColorTween = tween<Color>(durationMillis = 180)
+    val ScreenTween = tween<Float>(durationMillis = 260)
+}
+
+/** Focusable TV card: spring scale-up, animated gold ring, tonal lift on focus. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TvCard(
@@ -44,62 +139,303 @@ fun TvCard(
     content: @Composable () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.045f else 1f,
+        animationSpec = NuriMotion.FocusSpring,
+        label = "cardScale"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) NuriColors.Yellow else NuriColors.BorderSoft,
+        animationSpec = NuriMotion.ColorTween,
+        label = "cardBorder"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (focused) NuriColors.SurfaceFocused else NuriColors.Surface,
+        animationSpec = NuriMotion.ColorTween,
+        label = "cardBg"
+    )
+    val shape = RoundedCornerShape(NuriDimens.CardRadius)
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (focused) NuriColors.SurfaceFocused else NuriColors.Surface)
+            .scale(scale)
+            .shadow(
+                elevation = if (focused) 14.dp else 2.dp,
+                shape = shape,
+                ambientColor = Color(0x66FFD400),
+                spotColor = Color(0x66FFD400)
+            )
+            .clip(shape)
+            .background(bgColor)
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0x14FFFFFF), Color.Transparent, Color(0x14000000))
+                )
+            )
             .border(
-                width = if (focused) 3.dp else 1.dp,
-                color = if (focused) NuriColors.Yellow else Color(0xFF2A2A2A),
-                shape = RoundedCornerShape(12.dp)
+                width = if (focused) NuriDimens.FocusBorder else 1.dp,
+                color = borderColor,
+                shape = shape
             )
             .onFocusChanged { focused = it.isFocused }
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(12.dp)
+            .padding(16.dp)
     ) {
         content()
     }
 }
 
+/**
+ * Focusable TV button. Focus fills with the gold gradient and dark text;
+ * selected (current nav/category) gets a tonal fill plus an animated
+ * gold indicator bar at the leading edge.
+ */
 @Composable
 fun TvButton(
     text: String,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
+    dashedBorder: Boolean = false,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.03f else 1f,
+        animationSpec = NuriMotion.FocusSpring,
+        label = "buttonScale"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (focused) Color(0xFF141200) else NuriColors.TextPrimary,
+        animationSpec = NuriMotion.ColorTween,
+        label = "buttonText"
+    )
+    val indicatorAlpha by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = tween(220),
+        label = "buttonIndicator"
+    )
+    val shape = RoundedCornerShape(NuriDimens.PillRadius)
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .scale(scale)
+            .clip(shape)
             .background(
                 when {
-                    focused -> NuriColors.Yellow
-                    selected -> Color(0xFF3A3200)
-                    else -> NuriColors.Surface
+                    focused -> NuriColors.GoldGradient
+                    selected -> Brush.linearGradient(
+                        listOf(NuriColors.SurfaceSelected, NuriColors.SurfaceRaised)
+                    )
+                    else -> Brush.linearGradient(
+                        listOf(NuriColors.SurfaceRaised, NuriColors.Surface)
+                    )
                 }
             )
-            .border(
-                width = if (focused) 3.dp else 1.dp,
-                color = if (selected || focused) NuriColors.Yellow else Color(0xFF2A2A2A),
-                shape = RoundedCornerShape(10.dp)
+            .then(
+                if (dashedBorder && !focused) {
+                    Modifier.drawBehind {
+                        drawRoundRect(
+                            color = Color(0xB3FFD400),
+                            style = Stroke(
+                                width = 1.5f,
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+                            ),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f)
+                        )
+                    }
+                } else {
+                    Modifier.border(
+                        width = if (focused) NuriDimens.FocusBorder else 1.dp,
+                        color = when {
+                            focused -> NuriColors.Yellow
+                            selected -> NuriColors.YellowDim
+                            else -> NuriColors.BorderSoft
+                        },
+                        shape = shape
+                    )
+                }
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable { onClick() }
-            .padding(horizontal = 18.dp, vertical = 12.dp)
+            .padding(horizontal = 20.dp, vertical = 12.dp)
     ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // Selected indicator: slim gold bar that fades/slides in.
+            Box(
+                modifier = Modifier
+                    .alpha(indicatorAlpha)
+                    .offset(x = if (indicatorAlpha > 0.5f) 0.dp else (-4).dp)
+                    .size(width = 4.dp, height = 20.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(NuriColors.GoldGradient)
+            )
+            if (selected) Spacer(Modifier.width(10.dp))
+            Text(
+                text = text,
+                color = textColor,
+                fontSize = 17.sp,
+                fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+                letterSpacing = 0.2.sp
+            )
+        }
+    }
+}
+
+/** Screen title: large, tight, with a short gold rule underneath. */
+@Composable
+fun ScreenTitle(text: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier) {
         Text(
-            text = text,
-            color = if (focused) Color.Black else NuriColors.TextPrimary,
-            fontSize = 17.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+            text,
+            color = NuriColors.TextPrimary,
+            fontSize = 38.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = (-0.5).sp
+        )
+        Spacer(Modifier.height(8.dp))
+        Box(
+            modifier = Modifier
+                .size(width = 56.dp, height = 4.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(NuriColors.GoldGradient)
         )
     }
 }
 
+/** Section title with a gold accent bar at the leading edge. */
 @Composable
 fun SectionTitle(text: String) {
-    Column(modifier = Modifier.padding(top = 20.dp, bottom = 10.dp)) {
-        Text(text, color = NuriColors.Yellow, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(top = NuriDimens.SectionSpacing, bottom = 12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 5.dp, height = 26.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(NuriColors.GoldGradient)
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text,
+            color = NuriColors.TextPrimary,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.2.sp
+        )
     }
 }
+
+/** LIVE badge with a softly pulsing dot. Cheap alpha animation only. */
+@Composable
+fun LiveBadge(text: String = "LIVE") {
+    val transition = rememberInfiniteTransition(label = "livePulse")
+    val dotAlpha by transition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "liveDot"
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clip(RoundedCornerShape(NuriDimens.PillRadius))
+            .background(NuriColors.GoldGradient)
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(9.dp)
+                .alpha(dotAlpha)
+                .scale(0.75f + dotAlpha * 0.35f)
+                .clip(CircleShape)
+                .background(Color(0xFF141200))
+        )
+        Spacer(Modifier.width(7.dp))
+        Text(
+            text,
+            color = Color(0xFF141200),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = 1.5.sp
+        )
+    }
+}
+
+/** Slim gold progress bar (EPG programme progress, continue watching). */
+@Composable
+fun NuriProgressBar(progress: Float, modifier: Modifier = Modifier, height: Dp = 5.dp) {
+    val animated by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = tween(450),
+        label = "progress"
+    )
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(RoundedCornerShape(height / 2))
+            .background(Color(0xFF2E2C26))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(animated)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(height / 2))
+                .background(NuriColors.GoldGradient)
+        )
+    }
+}
+
+/** Shimmering skeleton block for loading states. Alpha/offset only, no blur. */
+@Composable
+fun ShimmerBox(modifier: Modifier = Modifier, radius: Dp = NuriDimens.CardRadius) {
+    val transition = rememberInfiniteTransition(label = "shimmer")
+    val shift by transition.animateFloat(
+        initialValue = -1f,
+        targetValue = 2f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1300, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmerShift"
+    )
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(radius))
+            .background(NuriColors.Surface)
+            .border(1.dp, NuriColors.BorderSoft, RoundedCornerShape(radius))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.45f)
+                .fillMaxHeight()
+                .offset(x = (shift * 220).dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Color.Transparent, Color(0x14FFD400), Color.Transparent)
+                    )
+                )
+        )
+    }
+}
+
+/** Row of skeleton cards shown while content loads. */
+@Composable
+fun SkeletonRow(cards: Int = 3, cardHeight: Dp = 104.dp) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        repeat(cards) { index ->
+            ShimmerBox(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(cardHeight)
+            )
+            if (index < cards - 1) Spacer(Modifier.width(NuriDimens.CardSpacing))
+        }
+    }
+}
+
+/** Gold gradient text style for the wordmark. */
+val GoldTextStyle: TextStyle
+    get() = TextStyle(brush = NuriColors.GoldGradient, fontWeight = FontWeight.Black)

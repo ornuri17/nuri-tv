@@ -1,6 +1,15 @@
 package com.nuri.tv.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.key
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -89,7 +99,8 @@ fun NuriTvApp(vm: AppViewModel = viewModel()) {
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides direction) {
-        Box(modifier = Modifier.fillMaxSize().background(NuriColors.Background)) {
+        Box(modifier = Modifier.fillMaxSize().background(NuriColors.ScreenGradient)) {
+            Box(modifier = Modifier.fillMaxSize().background(NuriColors.GoldGlow))
             when (val s = screen) {
                 is Screen.Playing -> {
                     val channels by vm.channels.collectAsState()
@@ -98,6 +109,10 @@ fun NuriTvApp(vm: AppViewModel = viewModel()) {
                         CategoryFilter.filterByCategoryName(channels, showAll) { it.categoryName }
                     }
                     val epg by vm.epg.collectAsState()
+                    val nowProgram = remember(epg, s.request.channel?.epgId) {
+                        val ch = s.request.channel ?: return@remember null
+                        EpgLogic.nowAndNext(epg.filter { it.channelEpgId == ch.epgId }).first
+                    }
                     val nowTitle = remember(epg, s.request.channel?.epgId) {
                         val ch = s.request.channel ?: return@remember ""
                         val programs = epg.filter { it.channelEpgId == ch.epgId }
@@ -114,6 +129,7 @@ fun NuriTvApp(vm: AppViewModel = viewModel()) {
                         bufferSeconds = vm.bufferSeconds.collectAsState().value,
                         strings = strings,
                         nowPlaying = nowTitle,
+                        epgProgress = nowProgram.progress(),
                         onChannelChanged = { vm.markRecent(it) },
                         onProgress = { pos, dur ->
                             val key = s.request.continueKey
@@ -137,6 +153,8 @@ fun NuriTvApp(vm: AppViewModel = viewModel()) {
                     Row(modifier = Modifier.fillMaxSize()) {
                         SideNav(strings, screen) { screen = it }
                         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                          key(s) {
+                            ScreenTransition {
                             when (s) {
                                 Screen.Home -> HomeScreen(vm, strings,
                                     playChannel = { screen = Screen.Playing(it.toPlayRequest()) },
@@ -196,6 +214,8 @@ fun NuriTvApp(vm: AppViewModel = viewModel()) {
                                 }
                                 else -> {}
                             }
+                            }
+                          }
                         }
                     }
                 }
@@ -206,19 +226,64 @@ fun NuriTvApp(vm: AppViewModel = viewModel()) {
 
 private fun Channel.toPlayRequest() = PlayRequest(name, streamUrl, channel = this, isLive = true)
 
+/** Fade + gentle rise when switching main screens. Alpha/offset only, never blocks input. */
+@Composable
+private fun ScreenTransition(content: @Composable () -> Unit) {
+    val alpha = remember { Animatable(0f) }
+    val rise = remember { Animatable(18f) }
+    LaunchedEffect(Unit) {
+        alpha.animateTo(1f, tween(260))
+    }
+    LaunchedEffect(Unit) {
+        rise.animateTo(0f, tween(300))
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .alpha(alpha.value)
+            .offset { IntOffset(0, rise.value.toInt()) }
+    ) { content() }
+}
+
+/** Programme progress 0..1 for the currently airing show, null when unknown. */
+private fun EpgProgram?.progress(): Float? {
+    val p = this ?: return null
+    val span = p.endMs - p.startMs
+    if (span <= 0) return null
+    val done = System.currentTimeMillis() - p.startMs
+    if (done < 0 || done > span) return null
+    return done.toFloat() / span.toFloat()
+}
+
 @Composable
 private fun SideNav(strings: Strings, current: Screen, onSelect: (Screen) -> Unit) {
     Column(
         modifier = Modifier
-            .width(210.dp)
+            .width(224.dp)
             .fillMaxHeight()
-            .background(Color(0xFF111111))
-            .padding(16.dp),
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF161410), Color(0xFF0B0B0C), Color(0xFF070708))
+                )
+            )
+            .border(width = 1.dp, color = NuriColors.BorderSoft)
+            .padding(horizontal = 18.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("NURI TV", color = NuriColors.Yellow, fontSize = 30.sp, fontWeight = FontWeight.Black)
-        Text("🖤💛", fontSize = 18.sp)
-        Spacer(Modifier.height(14.dp))
+        Text("NURI TV", style = GoldTextStyle, fontSize = 32.sp, letterSpacing = 1.sp)
+        Text("🖤💛", fontSize = 17.sp)
+        Spacer(Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(NuriColors.YellowDim, Color.Transparent)
+                    )
+                )
+        )
+        Spacer(Modifier.height(12.dp))
         val items = listOf(
             Screen.Home to strings.home,
             Screen.Live to strings.live,
@@ -246,19 +311,31 @@ private fun ChannelCard(
     isFavorite: Boolean,
     strings: Strings,
     modifier: Modifier = Modifier,
+    progress: Float? = null,
+    nextTitle: String = "",
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
     TvCard(modifier = modifier.width(300.dp), onClick = onClick, onLongClick = onLongClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (channel.logo.isNotBlank()) {
-                AsyncImage(
-                    model = channel.logo, contentDescription = null,
-                    modifier = Modifier.size(56.dp), contentScale = ContentScale.Fit
-                )
-                Spacer(Modifier.width(12.dp))
+                Box(
+                    modifier = Modifier
+                        .size(62.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(NuriColors.SurfaceRaised)
+                        .border(1.dp, NuriColors.BorderSoft, RoundedCornerShape(14.dp))
+                        .padding(7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AsyncImage(
+                        model = channel.logo, contentDescription = null,
+                        modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
             }
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     (if (isFavorite) "★ " else "") + channel.name,
                     color = NuriColors.TextPrimary, fontSize = 18.sp,
@@ -270,10 +347,20 @@ private fun ChannelCard(
                         fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
+                if (nextTitle.isNotBlank()) {
+                    Text(
+                        "${strings.next}: $nextTitle", color = NuriColors.TextSecondary,
+                        fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Text(
-                    channel.categoryName, color = NuriColors.TextSecondary,
+                    channel.categoryName, color = NuriColors.TextMuted,
                     fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
+                if (progress != null) {
+                    Spacer(Modifier.height(9.dp))
+                    NuriProgressBar(progress)
+                }
             }
         }
     }
@@ -307,29 +394,65 @@ private fun HomeScreen(
             EpgLogic.nowAndNext(programs).first?.title ?: ""
         }
     }
+    val nowProgramByEpg = remember(epg) {
+        epg.groupBy { it.channelEpgId }.mapValues { (_, programs) ->
+            EpgLogic.nowAndNext(programs).first
+        }
+    }
+    val nextProgramByEpg = remember(epg) {
+        epg.groupBy { it.channelEpgId }.mapValues { (_, programs) ->
+            EpgLogic.nowAndNext(programs).second
+        }
+    }
+    val hero = favChannels.firstOrNull() ?: sports.firstOrNull()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(24.dp)
+        contentPadding = PaddingValues(NuriDimens.ScreenPadding)
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(strings.home, color = NuriColors.TextPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                ScreenTitle(strings.home)
                 if (syncing) {
-                    Spacer(Modifier.width(16.dp))
+                    Spacer(Modifier.width(18.dp))
                     CircularProgressIndicator(color = NuriColors.Yellow, modifier = Modifier.size(24.dp))
                 }
             }
             if (channels.isEmpty() && !syncing) {
-                Text(strings.emptyLibrary, color = NuriColors.TextSecondary, fontSize = 18.sp)
+                Text(
+                    strings.emptyLibrary, color = NuriColors.TextSecondary, fontSize = 18.sp,
+                    modifier = Modifier.padding(top = 16.dp)
+                )
+            }
+            if (channels.isEmpty() && syncing) {
+                Spacer(Modifier.height(22.dp))
+                SkeletonRow(cards = 3)
+                Spacer(Modifier.height(16.dp))
+                SkeletonRow(cards = 3)
+            }
+        }
+        if (hero != null) {
+            item {
+                Spacer(Modifier.height(20.dp))
+                HeroCard(
+                    channel = hero,
+                    nowTitle = nowByEpg[hero.epgId] ?: "",
+                    nowProgram = nowProgramByEpg[hero.epgId],
+                    nextTitle = nextProgramByEpg[hero.epgId]?.title ?: "",
+                    progress = nowProgramByEpg[hero.epgId].progress(),
+                    strings = strings,
+                    onClick = { playChannel(hero) },
+                    onLongClick = { vm.toggleFavorite(hero) }
+                )
             }
         }
         if (favChannels.isNotEmpty()) {
             item { SectionTitle("★ ${strings.favoritesTitle}") }
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(NuriDimens.CardSpacing), contentPadding = PaddingValues(vertical = 6.dp)) {
                     items(favChannels, key = { it.id }) { ch ->
                         ChannelCard(ch, nowByEpg[ch.epgId] ?: "", true, strings,
+                            progress = nowProgramByEpg[ch.epgId].progress(),
                             onClick = { playChannel(ch) },
                             onLongClick = { vm.toggleFavorite(ch) })
                     }
@@ -339,10 +462,11 @@ private fun HomeScreen(
         if (sports.isNotEmpty()) {
             item { SectionTitle("⚽ ${strings.sportsNow}") }
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(NuriDimens.CardSpacing), contentPadding = PaddingValues(vertical = 6.dp)) {
                     items(sports, key = { it.id }) { ch ->
                         ChannelCard(ch, nowByEpg[ch.epgId] ?: "",
                             favorites.any { it.channelId == ch.id }, strings,
+                            progress = nowProgramByEpg[ch.epgId].progress(),
                             onClick = { playChannel(ch) },
                             onLongClick = { vm.toggleFavorite(ch) })
                     }
@@ -352,10 +476,11 @@ private fun HomeScreen(
         if (recentChannels.isNotEmpty()) {
             item { SectionTitle(strings.recent) }
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(NuriDimens.CardSpacing), contentPadding = PaddingValues(vertical = 6.dp)) {
                     items(recentChannels, key = { it.id }) { ch ->
                         ChannelCard(ch, nowByEpg[ch.epgId] ?: "",
                             favorites.any { it.channelId == ch.id }, strings,
+                            progress = nowProgramByEpg[ch.epgId].progress(),
                             onClick = { playChannel(ch) },
                             onLongClick = { vm.toggleFavorite(ch) })
                     }
@@ -365,7 +490,7 @@ private fun HomeScreen(
         if (continueWatching.isNotEmpty()) {
             item { SectionTitle(strings.continueWatching) }
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(NuriDimens.CardSpacing), contentPadding = PaddingValues(vertical = 6.dp)) {
                     items(continueWatching, key = { it.itemKey }) { item ->
                         TvCard(
                             modifier = Modifier.width(240.dp),
@@ -375,18 +500,119 @@ private fun HomeScreen(
                         ) {
                             Column {
                                 if (item.poster.isNotBlank()) {
-                                    AsyncImage(item.poster, null, Modifier.fillMaxWidth().height(120.dp),
+                                    AsyncImage(item.poster, null,
+                                        Modifier.fillMaxWidth().height(124.dp)
+                                            .clip(RoundedCornerShape(12.dp)),
                                         contentScale = ContentScale.Crop)
+                                    Spacer(Modifier.height(10.dp))
                                 }
                                 Text(item.title, color = NuriColors.TextPrimary, fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 if (item.durationMs > 0) {
                                     val pct = (item.positionMs * 100 / item.durationMs).toInt()
-                                    Text("$pct%", color = NuriColors.Yellow, fontSize = 14.sp)
+                                    Spacer(Modifier.height(9.dp))
+                                    NuriProgressBar(item.positionMs.toFloat() / item.durationMs.toFloat())
+                                    Spacer(Modifier.height(5.dp))
+                                    Text("$pct%", color = NuriColors.Yellow, fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/** Home hero: featured channel on a warm gold-glow gradient, LIVE badge, EPG progress. */
+@Composable
+private fun HeroCard(
+    channel: Channel,
+    nowTitle: String,
+    nowProgram: EpgProgram? = null,
+    nextTitle: String = "",
+    progress: Float?,
+    strings: Strings,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    TvCard(modifier = Modifier.fillMaxWidth(), onClick = onClick, onLongClick = onLongClick) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(NuriColors.HeroGradient)
+                .padding(horizontal = 26.dp, vertical = 22.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (channel.logo.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .size(92.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0x33FFFFFF))
+                            .border(1.dp, Color(0x33FFD400), RoundedCornerShape(18.dp))
+                            .padding(10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AsyncImage(
+                            model = channel.logo, contentDescription = null,
+                            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit
+                        )
+                    }
+                    Spacer(Modifier.width(22.dp))
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    LiveBadge()
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        nowTitle.ifBlank { channel.name },
+                        color = NuriColors.TextPrimary, fontSize = 36.sp,
+                        fontWeight = FontWeight.Black, letterSpacing = (-0.4).sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        listOf(channel.name, channel.categoryName)
+                            .filter { it.isNotBlank() }.joinToString("  ·  "),
+                        color = Color(0xFFE8E0C8), fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    if (progress != null && nowProgram != null) {
+                        Spacer(Modifier.height(14.dp))
+                        NuriProgressBar(progress, height = 6.dp)
+                        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(fmt.format(Date(nowProgram.startMs)),
+                                color = NuriColors.TextMuted, fontSize = 13.sp)
+                            if (nextTitle.isNotBlank()) {
+                                Text("${strings.next}: $nextTitle",
+                                    color = NuriColors.TextSecondary, fontSize = 13.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text(fmt.format(Date(nowProgram.endMs)),
+                                color = NuriColors.TextMuted, fontSize = 13.sp)
+                        }
+                    } else if (nextTitle.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("${strings.next}: $nextTitle", color = NuriColors.TextSecondary,
+                            fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Spacer(Modifier.width(18.dp))
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(32.dp))
+                        .background(NuriColors.GoldGradient),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("▶", color = Color(0xFF141200), fontSize = 26.sp, fontWeight = FontWeight.Black)
                 }
             }
         }
@@ -420,7 +646,8 @@ private fun CategoryRow(
             // Always last: expands the list to every country, or back to Hebrew only.
             TvButton(
                 text = if (showAll) strings.showHebrewOnly else "🌍 ${strings.showAll}",
-                selected = showAll
+                selected = showAll,
+                dashedBorder = !showAll
             ) { onToggleShowAll() }
         }
     }
@@ -445,9 +672,10 @@ private fun LiveScreen(
     }
     val epgByChannel = remember(epg) { epg.groupBy { it.channelEpgId } }
 
-    Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
-        Text(strings.live, color = NuriColors.TextPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-        Text(strings.longPressFavorite, color = NuriColors.TextSecondary, fontSize = 14.sp)
+    Column(modifier = Modifier.fillMaxSize().padding(NuriDimens.ScreenPadding)) {
+        ScreenTitle(strings.live)
+        Text(strings.longPressFavorite, color = NuriColors.TextMuted, fontSize = 14.sp,
+            modifier = Modifier.padding(top = 10.dp))
         CategoryRow(liveCats, selectedCat, showAll, strings,
             onSelect = { selectedCat = it },
             onToggleShowAll = { vm.toggleShowAll(); selectedCat = null })
@@ -457,25 +685,20 @@ private fun LiveScreen(
         ) {
             items(visibleChannels, key = { it.id }) { ch ->
                 val (now, next) = EpgLogic.nowAndNext(epgByChannel[ch.epgId] ?: emptyList())
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     ChannelCard(
                         ch, now?.title ?: "",
                         favorites.any { it.channelId == ch.id }, strings,
                         modifier = Modifier.weight(1f),
+                        progress = now.progress(),
+                        nextTitle = next?.title ?: "",
                         onClick = { play(ch) },
                         onLongClick = { vm.toggleFavorite(ch) }
                     )
-                    Column {
-                        if (next != null) {
-                            Text(
-                                "${strings.next}: ${next.title}",
-                                color = NuriColors.TextSecondary, fontSize = 14.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.width(280.dp)
-                            )
-                        }
-                        TvButton(strings.guide) { guide(ch) }
-                    }
+                    TvButton(strings.guide) { guide(ch) }
                 }
             }
         }
@@ -493,12 +716,17 @@ private fun GuideScreen(
         loading = false
     }
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
-    Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
-        Text(channel.name, color = NuriColors.Yellow, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-        Text(strings.guide, color = NuriColors.TextSecondary, fontSize = 18.sp)
-        TvButton("▶ ${strings.play}", modifier = Modifier.padding(vertical = 12.dp)) { play() }
+    Column(modifier = Modifier.fillMaxSize().padding(NuriDimens.ScreenPadding)) {
+        ScreenTitle(channel.name)
+        Text(strings.guide, color = NuriColors.TextSecondary, fontSize = 18.sp,
+            modifier = Modifier.padding(top = 10.dp))
+        TvButton("▶ ${strings.play}", modifier = Modifier.padding(vertical = 14.dp)) { play() }
         if (loading) {
-            CircularProgressIndicator(color = NuriColors.Yellow)
+            SkeletonRow(cards = 1, cardHeight = 72.dp)
+            Spacer(Modifier.height(12.dp))
+            SkeletonRow(cards = 1, cardHeight = 72.dp)
+            Spacer(Modifier.height(12.dp))
+            SkeletonRow(cards = 1, cardHeight = 72.dp)
         } else if (programs.isEmpty()) {
             Text(strings.noResults, color = NuriColors.TextSecondary, fontSize = 18.sp)
         }
@@ -522,6 +750,12 @@ private fun GuideScreen(
                             if (p.description.isNotBlank()) {
                                 Text(p.description, color = NuriColors.TextSecondary, fontSize = 14.sp,
                                     maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (isNow) {
+                                p.progress()?.let { prog ->
+                                    Spacer(Modifier.height(8.dp))
+                                    NuriProgressBar(prog, modifier = Modifier.width(420.dp))
+                                }
                             }
                         }
                     }
@@ -549,11 +783,9 @@ private fun VodScreen(
         if (selectedCat == null) filtered else filtered.filter { it.categoryId == selectedCat }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
-        Text(
-            if (isSeries) strings.series else strings.movies,
-            color = NuriColors.TextPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold
-        )
+    Column(modifier = Modifier.fillMaxSize().padding(NuriDimens.ScreenPadding)) {
+        ScreenTitle(if (isSeries) strings.series else strings.movies)
+        Spacer(Modifier.height(8.dp))
         CategoryRow(cats, selectedCat, showAll, strings,
             onSelect = { selectedCat = it },
             onToggleShowAll = { vm.toggleShowAll(); selectedCat = null })
@@ -571,13 +803,18 @@ private fun VodScreen(
                     Column {
                         if (item.poster.isNotBlank()) {
                             AsyncImage(item.poster, null,
-                                Modifier.fillMaxWidth().height(220.dp),
+                                Modifier.fillMaxWidth().height(224.dp)
+                                    .clip(RoundedCornerShape(12.dp)),
                                 contentScale = ContentScale.Crop)
+                            Spacer(Modifier.height(10.dp))
                         }
                         Text(item.name, color = NuriColors.TextPrimary, fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (item.rating.isNotBlank()) {
-                            Text("★ ${item.rating}", color = NuriColors.Yellow, fontSize = 14.sp)
+                            Spacer(Modifier.height(4.dp))
+                            Text("★ ${item.rating}", color = NuriColors.Yellow, fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -596,11 +833,18 @@ private fun SeriesDetailScreen(
         episodes = vm.episodesFor(item)
         loading = false
     }
-    Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
-        Text(item.name, color = NuriColors.Yellow, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-        Text(strings.episodes, color = NuriColors.TextSecondary, fontSize = 18.sp)
-        Spacer(Modifier.height(12.dp))
-        if (loading) CircularProgressIndicator(color = NuriColors.Yellow)
+    Column(modifier = Modifier.fillMaxSize().padding(NuriDimens.ScreenPadding)) {
+        ScreenTitle(item.name)
+        Text(strings.episodes, color = NuriColors.TextSecondary, fontSize = 18.sp,
+            modifier = Modifier.padding(top = 10.dp))
+        Spacer(Modifier.height(14.dp))
+        if (loading) {
+            SkeletonRow(cards = 1, cardHeight = 64.dp)
+            Spacer(Modifier.height(12.dp))
+            SkeletonRow(cards = 1, cardHeight = 64.dp)
+            Spacer(Modifier.height(12.dp))
+            SkeletonRow(cards = 1, cardHeight = 64.dp)
+        }
         else if (episodes.isEmpty()) {
             Text(strings.noResults, color = NuriColors.TextSecondary, fontSize = 18.sp)
         }
@@ -629,9 +873,9 @@ private fun FavoritesScreen(vm: AppViewModel, strings: Strings, play: (Channel) 
             EpgLogic.nowAndNext(p).first?.title ?: ""
         }
     }
-    Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
-        Text("★ ${strings.favoritesTitle}", color = NuriColors.TextPrimary,
-            fontSize = 34.sp, fontWeight = FontWeight.Bold)
+    Column(modifier = Modifier.fillMaxSize().padding(NuriDimens.ScreenPadding)) {
+        ScreenTitle("★ ${strings.favoritesTitle}")
+        Spacer(Modifier.height(8.dp))
         if (favChannels.isEmpty()) {
             Text(strings.noFavorites, color = NuriColors.TextSecondary, fontSize = 18.sp)
         }
@@ -679,8 +923,8 @@ private fun SearchScreen(
     val vodResults = if (q.isEmpty()) emptyList()
         else visibleVod.filter { it.name.lowercase().contains(q) }.take(50)
 
-    Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
-        Text(strings.search, color = NuriColors.TextPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+    Column(modifier = Modifier.fillMaxSize().padding(NuriDimens.ScreenPadding)) {
+        ScreenTitle(strings.search)
         OutlinedTextField(
             value = query, onValueChange = { query = it },
             placeholder = { Text(strings.searchHint, color = NuriColors.TextSecondary) },
@@ -691,7 +935,8 @@ private fun SearchScreen(
                 focusedBorderColor = NuriColors.Yellow,
                 unfocusedBorderColor = Color(0xFF444444)
             ),
-            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)
+            shape = RoundedCornerShape(NuriDimens.ButtonRadius),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp)
         )
         if (q.isNotEmpty() && channelResults.isEmpty() && vodResults.isEmpty()) {
             Text(strings.noResults, color = NuriColors.TextSecondary, fontSize = 18.sp)
@@ -728,9 +973,10 @@ private fun MultiPickScreen(vm: AppViewModel, strings: Strings, start: (List<Cha
         base.sortedByDescending { it.id in favIds }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
-        Text(strings.multiView, color = NuriColors.TextPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-        Text(strings.multiPick, color = NuriColors.Yellow, fontSize = 20.sp)
+    Column(modifier = Modifier.fillMaxSize().padding(NuriDimens.ScreenPadding)) {
+        ScreenTitle(strings.multiView)
+        Text(strings.multiPick, color = NuriColors.Yellow, fontSize = 20.sp,
+            fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
         Text(strings.multiHint, color = NuriColors.TextSecondary, fontSize = 15.sp)
         Row(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -771,10 +1017,10 @@ private fun SettingsScreen(vm: AppViewModel, strings: Strings, onDisconnected: (
     var message by remember { mutableStateOf<String?>(null) }
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp)
+        modifier = Modifier.fillMaxSize().padding(NuriDimens.ScreenPadding)
             .verticalScroll(rememberScrollState())
     ) {
-        Text(strings.settings, color = NuriColors.TextPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+        ScreenTitle(strings.settings)
 
         SectionTitle(strings.language)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -849,9 +1095,11 @@ private fun SetupScreen(vm: AppViewModel, strings: Strings, onConnected: () -> U
         modifier = Modifier.fillMaxSize().padding(48.dp)
             .verticalScroll(rememberScrollState())
     ) {
-        Text("NURI TV 🖤💛", color = NuriColors.Yellow, fontSize = 44.sp, fontWeight = FontWeight.Black)
-        Text(strings.setupTitle, color = NuriColors.TextPrimary, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text(strings.credentialsNote, color = NuriColors.TextSecondary, fontSize = 16.sp)
+        Text("NURI TV 🖤💛", style = GoldTextStyle, fontSize = 48.sp, letterSpacing = 1.sp)
+        Spacer(Modifier.height(10.dp))
+        Text(strings.setupTitle, color = NuriColors.TextPrimary, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        Text(strings.credentialsNote, color = NuriColors.TextSecondary, fontSize = 16.sp,
+            modifier = Modifier.padding(top = 6.dp))
 
         Row(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -862,17 +1110,17 @@ private fun SetupScreen(vm: AppViewModel, strings: Strings, onConnected: () -> U
         }
 
         OutlinedTextField(server, { server = it }, label = { Text(strings.server) },
-            singleLine = true, colors = fieldColors,
+            singleLine = true, colors = fieldColors, shape = RoundedCornerShape(NuriDimens.ButtonRadius),
             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
         OutlinedTextField(user, { user = it }, label = { Text(strings.username) },
-            singleLine = true, colors = fieldColors,
+            singleLine = true, colors = fieldColors, shape = RoundedCornerShape(NuriDimens.ButtonRadius),
             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
         OutlinedTextField(pass, { pass = it }, label = { Text(strings.password) },
-            singleLine = true, colors = fieldColors,
+            singleLine = true, colors = fieldColors, shape = RoundedCornerShape(NuriDimens.ButtonRadius),
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
         OutlinedTextField(m3u, { m3u = it }, label = { Text(strings.m3uUrl) },
-            singleLine = true, colors = fieldColors,
+            singleLine = true, colors = fieldColors, shape = RoundedCornerShape(NuriDimens.ButtonRadius),
             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
 
         if (busy) {
