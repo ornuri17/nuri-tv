@@ -133,7 +133,7 @@ class PlaybackController(context: android.content.Context, bufferSeconds: Int) {
             }
 
             override fun onIsPlayingChanged(playing: Boolean) {
-                isPlaying = playing
+                this@PlaybackController.isPlaying = playing
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
