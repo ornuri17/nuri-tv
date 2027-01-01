@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp" android:height="180dp"
+    android:viewportWidth="320" android:viewportHeight="180">
+    <path android:fillColor="#0A0A0A" android:pathData="M0,0h320v180h-320z"/>
+    <path android:fillColor="#FFD400" android:pathData="M0,168h320v12h-320z"/>
+    <!-- Yellow football -->
+    <path android:fillColor="#FFD400"
+        android:pathData="M92,28 a62,62 0 1,0 0.001,0 Z"/>
+    <path android:fillColor="#0A0A0A"
+        android:pathData="M92,62 L109,74 L102.5,94 L81.5,94 L75,74 Z"/>
+    <path android:strokeColor="#0A0A0A" android:strokeWidth="4"
+        android:pathData="M92,62 L92,34 M109,74 L134,64 M102.5,94 L118,115 M81.5,94 L66,115 M75,74 L50,64"/>
+    <!-- Letter N -->
+    <path android:fillColor="#0A0A0A"
+        android:pathData="M72,124 L72,80 L83,80 L101,108 L101,80 L112,80 L112,124 L101,124 L83,96 L83,124 Z"/>
+    <!-- NURI TV wordmark blocks -->
+    <path android:fillColor="#FFD400"
+        android:pathData="M176,124 L176,56 L192,56 L220,96 L220,56 L236,56 L236,124 L220,124 L192,84 L192,124 Z"/>
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M248,124 L272,56 L286,56 L266,124 Z"/>
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M282,56 L306,56 L292,92 Z"/>
+</vector>
