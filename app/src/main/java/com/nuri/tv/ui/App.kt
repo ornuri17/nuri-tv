@@ -70,7 +70,6 @@ import coil.compose.AsyncImage
 import com.nuri.tv.data.Category
 import com.nuri.tv.data.CategoryFilter
 import com.nuri.tv.data.Channel
-import com.nuri.tv.data.EpgLogic
 import com.nuri.tv.data.EpgMatch
 import com.nuri.tv.data.EpgProgram
 import com.nuri.tv.data.Episode

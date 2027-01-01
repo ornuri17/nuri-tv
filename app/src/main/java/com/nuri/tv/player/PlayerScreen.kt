@@ -61,7 +61,6 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.nuri.tv.data.Channel
-import com.nuri.tv.data.EpgLogic
 import com.nuri.tv.data.EpgMatch
 import com.nuri.tv.data.EpgProgram
 import com.nuri.tv.data.QualityLogic

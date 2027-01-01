@@ -111,8 +111,9 @@ class ParserTest {
         )
         assertEquals(3, info?.versionCode)
         assertEquals("1.2.0", info?.versionName)
-        assertTrue(UpdateLogic.isNewer(info!!, 2))
-        assertFalse(UpdateLogic.isNewer(info, 3))
+        val parsed = info!!
+        assertTrue(UpdateLogic.isNewer(parsed, 2))
+        assertFalse(UpdateLogic.isNewer(parsed, 3))
         assertEquals(null, UpdateLogic.parse("not json"))
     }
 
